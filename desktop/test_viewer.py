@@ -105,5 +105,29 @@ class ArchiveTests(unittest.TestCase):
         row={"_addresses":[{"address":"one"},{"address":"two"},{"address":"insert-address-token"}]}
         self.assertEqual(annotations(row,{"one":"Alpha","two":"Beta","insert-address-token":"Ignore"}),"one: Alpha; two: Beta")
 
+    def test_page_bounds(self):
+        from viewer import page_records
+        rows=list(range(205))
+        self.assertEqual(page_records(rows,2),(list(range(200,205)),2,3))
+        self.assertEqual(page_records(rows,99)[1],2)
+        self.assertEqual(page_records([],99),([],0,1))
+        self.assertEqual(page_records(rows,-5)[1],0)
+    def test_nonintegral_timestamp(self):
+        for value in (True,1.5,"1.5"," 12"):
+            self.assertEqual(timestamp({"timestamp_unit":"milliseconds","date":value}),"Unknown")
+    def test_external_digest_report(self):
+        self.assertIn("Independent archive digest: matched",report({},[],"0"*64,external_verified=True))
+        self.assertIn("internal consistency only",report({},[],"0"*64))
+    def test_cli_summary(self):
+        from verify_archive import summarize
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.zip";self.fixture(p)
+            expected=hashlib.sha256(p.read_bytes()).hexdigest()
+            result=summarize(p,expected)
+            self.assertEqual(result["records"],1)
+            self.assertTrue(result["external_digest_matched"])
+            self.assertNotIn("synthetic",json.dumps(result))
+            self.assertFalse(summarize(p)["external_digest_matched"])
+
 if __name__=="__main__":unittest.main()
 

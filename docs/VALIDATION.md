@@ -26,3 +26,7 @@ Run 46313613226 compiled and linted commit eff32c696ca0b4cd0d1011e2ca080b1ccc8c0
 ## Startup smoke testing
 
 The emulator startup matrix covers APIs 29–37. Each job builds its own debug APK, installs it on a disposable emulator and checks the initial activity UI without granting message permissions or reading messages. A startup pass does not validate SMS/MMS access or completeness. Record actual results separately; physical-device tests remain required.
+
+## Additional verified baseline
+
+Run 46316284390 at 7b36437c670f9f5196d1ef4c41b12996c170583d: compilation/lint and v2 signature verification passed; 13 desktop tests passed. APK publication still failed from artifact quota. SHA-256 of the CI debug APK was 0257b32e8e00f2bf5f682aaf682896b3dfd1b8981d8df1f6e398e9a09033a480. This digest identifies the runner output, not a downloadable file or a later local build. Startup matrix 46316284506 had two jobs in progress and seven queued when checked; no runtime results yet.

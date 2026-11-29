@@ -121,7 +121,10 @@ def time_key(record):
         unit=record.get("timestamp_unit")
         if unit not in ("seconds","milliseconds"):
             return -1
-        raw=int(record["date"])
+        value=record["date"]
+        if type(value) is not int and not (isinstance(value,str) and re.fullmatch(r"-?[0-9]+",value)):
+            return -1
+        raw=int(value)
         return raw * (1000 if unit=="seconds" else 1)
     except (KeyError,ValueError,TypeError):
         return -1
@@ -152,6 +155,14 @@ def filter_records(records, query="", thread="", labels=None):
     return [r for r in records if (not thread or str(r.get("thread_id",""))==thread)
             and (not query or query in (body(r)+" "+str(r.get("address",r.get("_addresses",[])))+" "+annotations(r,labels)).casefold())]
 
+def page_records(records,page=0,size=100):
+    if type(size) is not int or size<1:
+        raise ValueError("Invalid page size")
+    pages=max(1,(len(records)+size-1)//size)
+    page=max(0,min(page,pages-1))
+    start=page*size
+    return records[start:start+size],page,pages
+
 def attachments(record):
     items=[]
     for part in record.get("_parts",[]):
@@ -161,7 +172,7 @@ def attachments(record):
         items.append(f"{name} | {mime} | {status} | {part.get('payload_entry') or 'no binary entry'}")
     return "\n".join(items)
 
-def report(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None):
+def report(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None,external_verified=False):
     total=len(records) if total is None else total
     esc=lambda v:html.escape(str(v),quote=True)
     rows=[]
@@ -171,7 +182,7 @@ def report(manifest,records,digest,scope="All records",total=None,labels=None,la
     return ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
             "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}tr{break-inside:avoid}</style></head><body>"
             "<h1>Neverklear — derived logical export report</h1><p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
-            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
+            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><p>Independent archive digest: "+("matched" if external_verified else "not supplied; internal consistency only")+"</p><p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
             "<table><thead><tr><th>UTC</th><th>Thread</th><th>Raw participants</th><th>External labels (unverified)</th><th>Direction</th><th>Message / inline text</th><th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
 
 def main():
@@ -180,6 +191,8 @@ def main():
     root.geometry("1080x720")
     root.minsize(760,500)
     state={}
+    page=0
+    applied=("","")
     results=queue.Queue()
     status=tk.StringVar(value="Select an authorized local archive. Original is not modified.")
     expected=tk.StringVar()
@@ -201,15 +214,26 @@ def main():
     box.configure(yscrollcommand=sb.set,state="disabled")
     sb.pack(side="right",fill="y");box.pack(side="left",fill="both",expand=True)
     def render():
+        nonlocal page
+        previous.config(state="disabled");following.config(state="disabled")
         box.config(state="normal");box.delete("1.0","end")
         if state:
-            selected=filter_records(state["records"],search.get(),thread.get().strip(),state.get("labels"))
+            selected=sorted(filter_records(state["records"],*applied,state.get("labels")),key=time_key)
+            visible,page,pages=page_records(selected,page)
+            previous.config(state="normal" if page>0 else "disabled")
+            following.config(state="normal" if page+1<pages else "disabled")
             m=state["manifest"]
             box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
-            for rec in sorted(selected,key=time_key)[:500]:
+            for rec in visible:
                 box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+annotations(rec,state.get("labels"))+"\n"+body(rec)+"\n\n")
-            status.set(f"Verified archive • {len(selected)} matching / {len(state['records'])} total • preview limited to 500 • full report includes all records. Completeness not verified.")
+            status.set(f"Entry hashes verified • {len(selected)} matching / {len(state['records'])} total • Page {page+1}/{pages} • External digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
         box.config(state="disabled")
+    def apply_filters():
+        nonlocal page,applied
+        applied=(search.get(),thread.get().strip());page=0;render()
+    def move_page(delta):
+        nonlocal page
+        page+=delta;render()
     def poll():
         try:
             outcome=results.get_nowait()
@@ -221,9 +245,9 @@ def main():
             status.set("Verification failed. Do not rely on this archive.")
             messagebox.showerror("Cannot verify",type(outcome).__name__)
         else:
-            m,r,h=outcome
-            state.update(manifest=m,records=r,digest=h)
-            render();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
+            m,r,h,external_verified=outcome
+            state.update(manifest=m,records=r,digest=h,external_verified=external_verified)
+            apply_filters();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
         if not p:return
@@ -234,7 +258,7 @@ def main():
         state.clear();save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
-            try:results.put(verify(p,exp or None))
+            try:results.put((*verify(p,exp or None),bool(exp)))
             except Exception as e:results.put(e)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)
@@ -245,12 +269,12 @@ def main():
         try:
             labels,digest=load_labels(p)
             state.update(labels=labels,label_digest=digest)
-            render()
+            apply_filters()
             status.set(f"Loaded {len(labels)} external contact annotations. Exact address matches only; identity not verified.")
         except Exception as ex:
             messagebox.showerror("Contact labels rejected",type(ex).__name__)
     def clear_labels():
-        state.pop("labels",None);state.pop("label_digest",None);render()
+        state.pop("labels",None);state.pop("label_digest",None);apply_filters()
     def save_report(filtered=False):
         if not state:return
         p=filedialog.asksaveasfilename(defaultextension=".html",filetypes=[("Derived HTML","*.html")])
@@ -260,11 +284,10 @@ def main():
                 records=state["records"]
                 scope="All records"
                 if filtered:
-                    query=search.get()
-                    tid=thread.get().strip()
+                    query,tid=applied
                     records=filter_records(records,query,tid,state.get("labels"))
                     scope=f"Filtered subset: text={query!r}; thread={tid!r}"
-                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]),state.get("labels"),state.get("label_digest"))
+                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]),state.get("labels"),state.get("label_digest"),state.get("external_verified",False))
                 with open(p,"x",encoding="utf-8") as f:
                     created=True
                     f.write(data)
@@ -281,7 +304,10 @@ def main():
     opener=ttk.Button(bar,text="Open & verify ZIP",command=open_file);opener.pack(side="left")
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
     save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
-    ttk.Button(filters,text="Apply filter",command=render).pack(side="left")
+    ttk.Button(filters,text="Apply filter",command=apply_filters).pack(side="left")
+    navigation=ttk.Frame(root);navigation.pack(fill="x",padx=16)
+    previous=ttk.Button(navigation,text="Previous page",command=lambda:move_page(-1),state="disabled");previous.pack(side="left")
+    following=ttk.Button(navigation,text="Next page",command=lambda:move_page(1),state="disabled");following.pack(side="left",padx=8)
     label_bar=ttk.Frame(root);label_bar.pack(fill="x",padx=16)
     label_button=ttk.Button(label_bar,text="Load contact labels CSV",command=choose_labels,state="disabled");label_button.pack(side="left")
     clear_button=ttk.Button(label_bar,text="Clear labels",command=clear_labels,state="disabled");clear_button.pack(side="left",padx=8)
