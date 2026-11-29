@@ -1,0 +1,73 @@
+name: Android startup smoke matrix
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'scripts/emulator-smoke.sh'
+      - '.github/workflows/android-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        api: [29, 30, 31, 32, 33, 34, 35, 36, 37]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Install SDK and exact emulator image
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          sdkmanager --list --channel=3 > sdk-packages.txt
+          platform='platforms;android-37.0'
+          if ! grep -Fq "$platform " sdk-packages.txt; then platform='platforms;android-37'; fi
+          suffix="$API"
+          if [ "$API" = 37 ]; then suffix=37.0; fi
+          image=''
+          for target in google_apis google_apis_ps16k default; do
+            candidate="system-images;android-$suffix;$target;x86_64"
+            if grep -Fq "$candidate " sdk-packages.txt; then image="$candidate"; break; fi
+          done
+          if [ -z "$image" ]; then
+            grep -F "system-images;android-$suffix;" sdk-packages.txt || true
+            echo "::error::No supported x86_64 image for API $API"
+            exit 1
+          fi
+          sdkmanager --channel=3 "$platform" "build-tools;36.0.0" emulator "$image"
+          echo "AVD_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Build test APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Start disposable emulator and test
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          echo no | avdmanager create avd --force --name smoke --package "$AVD_IMAGE"
+          "$ANDROID_HOME/emulator/emulator" -avd smoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          bash scripts/emulator-smoke.sh emulator-5554 "$API"
+      - name: Emulator diagnostics
+        if: failure()
+        run: if [ -f emulator.log ]; then tail -n 100 emulator.log; fi

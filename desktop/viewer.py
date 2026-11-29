@@ -8,6 +8,7 @@ import threading
 import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
+from contact_labels import load_labels, annotations
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -146,10 +147,10 @@ def direction(record):
     value=str(record.get(field,""))
     return labels.get(value,"Unknown ("+value+")")
 
-def filter_records(records, query="", thread=""):
+def filter_records(records, query="", thread="", labels=None):
     query=query.casefold().strip()
     return [r for r in records if (not thread or str(r.get("thread_id",""))==thread)
-            and (not query or query in (body(r)+" "+str(r.get("address",r.get("_addresses",[])))).casefold())]
+            and (not query or query in (body(r)+" "+str(r.get("address",r.get("_addresses",[])))+" "+annotations(r,labels)).casefold())]
 
 def attachments(record):
     items=[]
@@ -160,18 +161,18 @@ def attachments(record):
         items.append(f"{name} | {mime} | {status} | {part.get('payload_entry') or 'no binary entry'}")
     return "\n".join(items)
 
-def report(manifest,records,digest,scope="All records",total=None):
+def report(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None):
     total=len(records) if total is None else total
     esc=lambda v:html.escape(str(v),quote=True)
     rows=[]
     for r in sorted(records,key=time_key):
         participants=r.get("address",r.get("_addresses",[]))
-        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(attachments(r))+"</td><td>"+esc(r.get("date","unknown"))+" "+esc(r.get("timestamp_unit","unknown"))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
+        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(annotations(r,labels))+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(attachments(r))+"</td><td>"+esc(r.get("date","unknown"))+" "+esc(r.get("timestamp_unit","unknown"))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
     return ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
             "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}tr{break-inside:avoid}</style></head><body>"
             "<h1>Neverklear — derived logical export report</h1><p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
-            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
-            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Participants</th><th>Direction</th><th>Message / inline text</th><th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
+            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
+            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Raw participants</th><th>External labels (unverified)</th><th>Direction</th><th>Message / inline text</th><th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
 
 def main():
     root=tk.Tk()
@@ -202,11 +203,11 @@ def main():
     def render():
         box.config(state="normal");box.delete("1.0","end")
         if state:
-            selected=filter_records(state["records"],search.get(),thread.get().strip())
+            selected=filter_records(state["records"],search.get(),thread.get().strip(),state.get("labels"))
             m=state["manifest"]
             box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
             for rec in sorted(selected,key=time_key)[:500]:
-                box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+body(rec)+"\n\n")
+                box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+annotations(rec,state.get("labels"))+"\n"+body(rec)+"\n\n")
             status.set(f"Verified archive • {len(selected)} matching / {len(state['records'])} total • preview limited to 500 • full report includes all records. Completeness not verified.")
         box.config(state="disabled")
     def poll():
@@ -222,7 +223,7 @@ def main():
         else:
             m,r,h=outcome
             state.update(manifest=m,records=r,digest=h)
-            render();save.config(state="normal");save_filtered.config(state="normal")
+            render();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
         if not p:return
@@ -230,13 +231,26 @@ def main():
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid SHA-256","Enter exactly 64 hexadecimal characters or leave blank.")
             return
-        state.clear();save.config(state="disabled");save_filtered.config(state="disabled");render()
+        state.clear();save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
             try:results.put(verify(p,exp or None))
             except Exception as e:results.put(e)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)
+    def choose_labels():
+        if not state:return
+        p=filedialog.askopenfilename(filetypes=[("Contact label CSV","*.csv")])
+        if not p:return
+        try:
+            labels,digest=load_labels(p)
+            state.update(labels=labels,label_digest=digest)
+            render()
+            status.set(f"Loaded {len(labels)} external contact annotations. Exact address matches only; identity not verified.")
+        except Exception as ex:
+            messagebox.showerror("Contact labels rejected",type(ex).__name__)
+    def clear_labels():
+        state.pop("labels",None);state.pop("label_digest",None);render()
     def save_report(filtered=False):
         if not state:return
         p=filedialog.asksaveasfilename(defaultextension=".html",filetypes=[("Derived HTML","*.html")])
@@ -248,9 +262,9 @@ def main():
                 if filtered:
                     query=search.get()
                     tid=thread.get().strip()
-                    records=filter_records(records,query,tid)
+                    records=filter_records(records,query,tid,state.get("labels"))
                     scope=f"Filtered subset: text={query!r}; thread={tid!r}"
-                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]))
+                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]),state.get("labels"),state.get("label_digest"))
                 with open(p,"x",encoding="utf-8") as f:
                     created=True
                     f.write(data)
@@ -268,6 +282,9 @@ def main():
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
     save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
     ttk.Button(filters,text="Apply filter",command=render).pack(side="left")
+    label_bar=ttk.Frame(root);label_bar.pack(fill="x",padx=16)
+    label_button=ttk.Button(label_bar,text="Load contact labels CSV",command=choose_labels,state="disabled");label_button.pack(side="left")
+    clear_button=ttk.Button(label_bar,text="Clear labels",command=clear_labels,state="disabled");clear_button.pack(side="left",padx=8)
     ttk.Label(root,textvariable=status,wraplength=1000).pack(padx=16,pady=8,anchor="w")
     root.mainloop()
 

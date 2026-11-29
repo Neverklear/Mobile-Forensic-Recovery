@@ -80,5 +80,30 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn("mms/0/parts/0.bin",out)
         self.assertIn("1700000000 seconds",out)
 
+    def test_external_contact_annotations(self):
+        from contact_labels import load_labels, annotations
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"labels.csv"
+            p.write_text("address,name\n+15550100000,Synthetic <Name>\n",encoding="utf-8")
+            labels,digest=load_labels(p)
+            row={"_entry":"sms/0.json","address":"+15550100000","body":"test"}
+            self.assertIn("Synthetic <Name>",annotations(row,labels))
+            self.assertEqual(filter_records([row],"synthetic",labels=labels),[row])
+            out=report({},[row],"0"*64,labels=labels,label_digest=digest)
+            self.assertIn("Synthetic &lt;Name&gt;",out)
+            self.assertIn("+15550100000",out)
+            self.assertIn(digest,out)
+            self.assertEqual(annotations({"address":"15550100000"},labels),"")
+    def test_duplicate_contact_label_rejected(self):
+        from contact_labels import load_labels
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"labels.csv"
+            p.write_text("address,name\nexample,One\nexample,Two\n",encoding="utf-8")
+            with self.assertRaises(ValueError):load_labels(p)
+    def test_group_contact_annotation(self):
+        from contact_labels import annotations
+        row={"_addresses":[{"address":"one"},{"address":"two"},{"address":"insert-address-token"}]}
+        self.assertEqual(annotations(row,{"one":"Alpha","two":"Beta","insert-address-token":"Ignore"}),"one: Alpha; two: Beta")
+
 if __name__=="__main__":unittest.main()
 
