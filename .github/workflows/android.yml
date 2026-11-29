@@ -15,7 +15,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
@@ -24,7 +24,16 @@ jobs:
       - name: SDK
         run: |
           sdkmanager --version
-          sdkmanager "platforms;android-37" "build-tools;36.0.0"
+          sdkmanager --list --channel=3 > sdk-packages.txt
+          grep -E "platforms;android-37[[:space:]]|build-tools;37" sdk-packages.txt || true
+          sdkmanager --channel=3 "platforms;android-37" "build-tools;36.0.0"
+      - name: Preserve SDK inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-package-inventory
+          path: sdk-packages.txt
+          if-no-files-found: ignore
       - name: Compile and lint
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - uses: actions/upload-artifact@v4
