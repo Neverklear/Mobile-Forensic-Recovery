@@ -1,0 +1,190 @@
+package com.neverklear.mobileforensics;
+
+import android.content.Context;
+import android.content.ContentResolver;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Telephony;
+import org.json.JSONObject;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+final class Exporter {
+    private final Context context;
+    private final ContentResolver resolver;
+    private final AtomicBoolean cancel;
+    private final JSONObject hashes=new JSONObject();
+    private final JSONObject problems=new JSONObject();
+    private long smsCount,mmsCount,partCount,addrCount;
+    private static final String[] SMS={"_id","thread_id","address","date","date_sent","type","body","read","status","sub_id","service_center","locked","error_code"};
+    private static final String[] MMS={"_id","thread_id","date","date_sent","msg_box","sub","sub_cs","m_type","m_id","ct_t","read","st","sub_id","locked","m_size"};
+    private static final String[] PART={"_id","mid","seq","ct","name","chset","cid","cl","fn","text"};
+    private static final String[] ADDR={"_id","msg_id","address","type","charset"};
+    Exporter(Context c,AtomicBoolean token){context=c;resolver=c.getContentResolver();cancel=token;}
+    private void check() throws InterruptedIOException {
+        if(cancel.get() || Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Cancelled");
+    }
+    private void issue(String key) throws Exception { problems.put(key,problems.optLong(key,0)+1); }
+    private static String hex(byte[] bytes) {
+        StringBuilder b=new StringBuilder();
+        for(byte v:bytes) b.append(String.format(Locale.ROOT,"%02x",v&255));
+        return b.toString();
+    }
+    private static String value(Cursor c,String key) {
+        int i=c.getColumnIndex(key); return i<0 || c.isNull(i) ? null : c.getString(i);
+    }
+    private JSONObject row(Cursor c,String[] fields) throws Exception {
+        JSONObject j=new JSONObject();
+        for(String field:fields) {
+            int i=c.getColumnIndex(field);
+            if(i>=0) j.put(field,c.isNull(i)?JSONObject.NULL:c.getString(i));
+        }
+        return j;
+    }
+    private void schema(Cursor c,String[] expected,String source) throws Exception {
+        for(String key:expected) if(c.getColumnIndex(key)<0) issue(source+"_column_missing_"+key);
+    }
+    private Cursor query(Uri uri,String selection,String[] args) {
+        return resolver.query(uri,null,selection,args,null);
+    }
+    private void entry(ZipOutputStream zip,String name,InputStream input) throws Exception {
+        MessageDigest d=MessageDigest.getInstance("SHA-256");
+        zip.putNextEntry(new ZipEntry(name));
+        byte[] buffer=new byte[65536]; int n;
+        while((n=input.read(buffer))!=-1){check();zip.write(buffer,0,n);d.update(buffer,0,n);}
+        zip.closeEntry(); hashes.put(name,hex(d.digest()));
+    }
+    private void json(ZipOutputStream zip,String name,JSONObject data) throws Exception {
+        try(InputStream in=new ByteArrayInputStream(data.toString().getBytes(StandardCharsets.UTF_8))){entry(zip,name,in);}
+    }
+    private void sms(ZipOutputStream zip) throws Exception {
+        try(Cursor c=query(Telephony.Sms.CONTENT_URI,null,null)){
+            if(c==null){issue("sms_null_cursor");return;}
+            schema(c,SMS,"sms");
+            while(c.moveToNext()){
+                check(); JSONObject j=row(c,SMS); j.put("source","sms"); j.put("timestamp_unit","milliseconds");
+                json(zip,"sms/"+smsCount+".json",j); smsCount++;
+            }
+        } catch(SecurityException e){issue("sms_access_denied");}
+          catch(IllegalArgumentException e){issue("sms_provider_incompatible");}
+    }
+    private void addresses(ZipOutputStream zip,String prefix,String id) throws Exception {
+        Uri u=Uri.parse("content://mms/"+id+"/addr");
+        try(Cursor c=query(u,null,null)){
+            if(c==null){issue("mms_address_null_cursor");return;}
+            schema(c,ADDR,"address"); long count=0;
+            while(c.moveToNext()){
+                check(); json(zip,prefix+"/addresses/"+count+".json",row(c,ADDR));count++;addrCount++;
+            }
+            if(count==0) issue("mms_no_addresses");
+        }catch(SecurityException e){issue("mms_address_access_denied");}
+         catch(IllegalArgumentException e){issue("mms_address_provider_incompatible");}
+    }
+    private void parts(ZipOutputStream zip,String prefix,String id) throws Exception {
+        try(Cursor c=query(Uri.parse("content://mms/part"),"mid=?",new String[]{id})){
+            if(c==null){issue("mms_part_null_cursor");return;}
+            schema(c,PART,"part"); long count=0;
+            while(c.moveToNext()){
+                check();
+                JSONObject j=row(c,PART);
+                String p=value(c,"_id"),path=prefix+"/parts/"+count;
+                String text=value(c,"text"), type=value(c,"ct");
+                boolean inline=text!=null && ("text/plain".equalsIgnoreCase(type)||"application/smil".equalsIgnoreCase(type));
+                if(inline && value(c,"_data")==null) j.put("payload_status","inline_text");
+                else if(p!=null && p.matches("[0-9]+")){
+                    InputStream in=null;
+                    try { in=resolver.openInputStream(Uri.parse("content://mms/part/"+p)); }
+                    catch(FileNotFoundException|SecurityException|IllegalArgumentException e){issue("mms_payload_unavailable");}
+                    if(in==null){
+                        j.put("payload_status","unavailable"); issue("mms_payload_missing");
+                    } else {
+                        // A mid-stream failure aborts the archive, rather than silently accepting truncated evidence.
+                        try(InputStream stream=in){entry(zip,path+".bin",stream);}
+                        j.put("payload_status","stream_copied"); j.put("payload_entry",path+".bin");
+                    }
+                } else {j.put("payload_status","invalid_part_id");issue("mms_invalid_part_id");}
+                json(zip,path+".json",j);count++;partCount++;
+            }
+            if(count==0) issue("mms_no_parts");
+        }catch(SecurityException e){issue("mms_part_access_denied");}
+         catch(IllegalArgumentException e){issue("mms_part_provider_incompatible");}
+    }
+    private void mms(ZipOutputStream zip) throws Exception {
+        try(Cursor c=query(Telephony.Mms.CONTENT_URI,null,null)){
+            if(c==null){issue("mms_null_cursor");return;}
+            schema(c,MMS,"mms");
+            while(c.moveToNext()){
+                check();
+                String id=value(c,"_id"),prefix="mms/"+mmsCount;
+                JSONObject j=row(c,MMS);j.put("source","mms");j.put("timestamp_unit","seconds");
+                json(zip,prefix+"/message.json",j);mmsCount++;
+                if(id==null || !id.matches("[0-9]+")){issue("mms_invalid_id");continue;}
+                addresses(zip,prefix,id);parts(zip,prefix,id);
+            }
+        }catch(SecurityException e){issue("mms_access_denied");}
+         catch(IllegalArgumentException e){issue("mms_provider_incompatible");}
+    }
+    private String digest(InputStream input) throws Exception {
+        MessageDigest d=MessageDigest.getInstance("SHA-256");
+        byte[] b=new byte[65536];int n;
+        while((n=input.read(b))!=-1){check();d.update(b,0,n);}
+        return hex(d.digest());
+    }
+    String export(Uri dest,boolean includeSms,boolean includeMms) throws Exception {
+        File stage=File.createTempFile("acquisition-",".zip",context.getCacheDir());
+        boolean copyStarted=false;
+        String start=Instant.now().toString();
+        try {
+            try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage)))){
+                if(includeSms) sms(zip);
+                if(includeMms) mms(zip);
+                check();
+                JSONObject manifest=new JSONObject();
+                manifest.put("format_version",1);manifest.put("export_id",UUID.randomUUID().toString());
+                manifest.put("application","Neverklear Mobile Forensic Recovery 0.1.0-alpha");
+                manifest.put("started_device_utc",start);manifest.put("ended_device_utc",Instant.now().toString());
+                manifest.put("device_timezone",TimeZone.getDefault().getID());
+                manifest.put("manufacturer",Build.MANUFACTURER);manifest.put("model",Build.MODEL);
+                manifest.put("android",Build.VERSION.RELEASE);manifest.put("api",Build.VERSION.SDK_INT);
+                manifest.put("build_fingerprint",Build.FINGERPRINT);
+                manifest.put("sms_requested",includeSms);manifest.put("mms_requested",includeMms);
+                manifest.put("sms_count",smsCount);manifest.put("mms_count",mmsCount);
+                manifest.put("part_count",partCount);manifest.put("address_count",addrCount);
+                manifest.put("issues",problems);manifest.put("entry_sha256",hashes);
+                manifest.put("status",problems.length()==0?"accessible_records_only":"partial_or_schema_warning");
+                manifest.put("limitations","Live logical export, not atomic; hidden/deleted/private/RCS/OTP records may be absent; counts cannot establish completeness. Device clock not independently verified.");
+                zip.putNextEntry(new ZipEntry("manifest.json"));zip.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));zip.closeEntry();
+            }
+            String expected;
+            try(InputStream in=new FileInputStream(stage)){expected=digest(in);}
+            check();copyStarted=true;
+            try(InputStream in=new FileInputStream(stage);OutputStream out=resolver.openOutputStream(dest,"w")){
+                if(out==null) throw new IOException("Destination unavailable");
+                byte[] b=new byte[65536];int n;
+                while((n=in.read(b))!=-1){check();out.write(b,0,n);}
+                out.flush();
+            }
+            try(InputStream in=resolver.openInputStream(dest)){
+                if(in==null||!expected.equals(digest(in))) throw new IOException("Readback verification failed");
+            }
+            return "Export written and SHA-256 readback verified.\nSMS: "+smsCount+" • MMS: "+mmsCount+
+                   " • parts: "+partCount+"\nIssue categories: "+problems.length()+
+                   "\nAccessible records only; compare with the messaging app.\nSHA-256: "+expected;
+        }catch(Exception e){
+            // Never delete an existing destination. Failed files must be quarantined by the operator.
+            throw e;
+        }finally{
+            if(!stage.delete()) stage.deleteOnExit();
+        }
+    }
+}
+

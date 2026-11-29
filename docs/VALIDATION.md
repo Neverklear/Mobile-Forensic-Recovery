@@ -1,0 +1,20 @@
+# Release gate — all Android runtime tests pending
+
+| OS | API | Required result | Current status |
+|---|---:|---|---|
+| Android 10 | 29 | install, consent, SMS/MMS, local export | Not tested |
+| Android 11 | 30 | same; scoped storage | Not tested |
+| Android 12 | 31 | same; permission denial | Not tested |
+| Android 12L | 32 | same; large screen | Not tested |
+| Android 13 | 33 | same; picker | Not tested |
+| Android 14 | 34 | same; lifecycle | Not tested |
+| Android 15 | 35 | same; edge-to-edge | Not tested |
+| Android 16 | 36 | same; device policies | Not tested |
+| Android 17 | 37 | same; restricted records/OTP, window insets | Not tested |
+
+Test on physical Pixel, Samsung, Motorola, other OEMs and emulators where available. Use synthetic messages only. Fixture cases: Unicode, emoji, multiline, empty/null body, long SMS, incoming/outgoing/draft/failed, group MMS with mixed media, missing part, dual SIM, unusual dates, thread changes, RCS-only threads, zero rows, denied/revoked permission, no SIM, locked/work profile, device storage full, destination rejected, output interrupted, app killed, rotation, screen lock, cancellation, corrupt ZIP, malformed manifest, duplicate names, tampered entry, very large history. Verify raw IDs, timestamps and hashes, not just displayed totals.
+
+Record device model/build, install method, app commit, APK SHA-256, fixture counts and discrepancies, action sequence and result. A missing source or filtered item is never a pass for completeness. Android compatibility cannot be certified from compilation alone. Before case use: independent review, repeatability, validated reporting, signed release, documented custody procedure and case-specific counsel/examiner review. No real evidence on CI.
+
+Known constraints: no contact-name enrichment, deleted recovery, other messaging apps or separate RCS database acquisition; no atomic snapshot; no guaranteed cleanup after process death; no production key management; report viewer has bounded input size. Complete these or explicitly accept scope limits before release.
+

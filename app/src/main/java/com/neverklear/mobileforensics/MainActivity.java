@@ -1,0 +1,127 @@
+package com.neverklear.mobileforensics;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Build;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public final class MainActivity extends Activity {
+    private static final int PERMISSION = 11, DESTINATION = 12;
+    private CheckBox consent, sms, mms;
+    private Button start, cancel, permission;
+    private TextView status;
+    private ProgressBar progress;
+    private boolean running, pending;
+    private AtomicBoolean cancelled = new AtomicBoolean(false);
+    private boolean chosenSms, chosenMms;
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22), dp(22), dp(22), dp(22));
+        root.setOnApplyWindowInsetsListener((v,i) -> {
+            android.graphics.Insets bars = i.getSystemWindowInsets();
+            v.setPadding(dp(22)+bars.left, dp(22)+bars.top, dp(22)+bars.right, dp(22)+bars.bottom);
+            return i;
+        });
+        scroll.addView(root);
+        setContentView(scroll);
+        TextView brand = new TextView(this);
+        brand.setText("NEVERKLEAR TECHNOLOGIES");
+        brand.setTextColor(Color.rgb(0,110,115)); brand.setTextSize(13); root.addView(brand);
+        TextView title = new TextView(this);
+        title.setText("Mobile Forensic Recovery"); title.setTextSize(28); root.addView(title);
+        TextView note = new TextView(this);
+        note.setText("LOCAL LOGICAL EXPORT • ALPHA\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+
+                "\nThis tool reads only messages Android makes available to authorized apps. It cannot establish completeness, recover deleted data or guarantee court admissibility. Installation and export change device state. Use a test device first.");
+        note.setTextSize(16); root.addView(note);
+        consent = new CheckBox(this);
+        consent.setText("I am the device owner or authorized custodian and consent to this specific local export.");
+        root.addView(consent);
+        sms = new CheckBox(this); sms.setText("Include accessible SMS records"); root.addView(sms);
+        mms = new CheckBox(this); mms.setText("Include accessible MMS records and parts"); root.addView(mms);
+        permission = new Button(this); permission.setText("Request message access");
+        permission.setOnClickListener(v -> {
+            if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
+            if (hasAccess()) { status.setText("Message access granted by Android."); return; }
+            requestPermissions(new String[]{Manifest.permission.READ_SMS},PERMISSION);
+        }); root.addView(permission);
+        start = new Button(this); start.setText("Choose local export destination"); root.addView(start);
+        cancel = new Button(this); cancel.setText("Cancel acquisition"); cancel.setEnabled(false); root.addView(cancel);
+        progress = new ProgressBar(this); progress.setVisibility(View.GONE); root.addView(progress);
+        status = new TextView(this); status.setTextSize(16); status.setText("Awaiting authorization."); root.addView(status);
+        start.setOnClickListener(v -> choose());
+        cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
+    }
+    private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g) {
+        super.onRequestPermissionsResult(r,p,g);
+        if(r==PERMISSION) status.setText(hasAccess() ? "Message access granted by Android." :
+                "Access denied or restricted by installer/device policy. No acquisition attempted. Use an owner-authorized export from the messaging app instead.");
+    }
+    private void choose() {
+        if(running || pending) return;
+        if(!consent.isChecked() || (!sms.isChecked()&&!mms.isChecked()) || !hasAccess()) {
+            status.setText("Consent, at least one source, and Android message permission are required."); return;
+        }
+        chosenSms=sms.isChecked(); chosenMms=mms.isChecked();
+        new AlertDialog.Builder(this).setTitle("Confirm export")
+                .setMessage("Export the selected accessible messages to a local file you choose. The file contains private communications and is not encrypted. Keep it in authorized custody. No complete-device recovery is claimed.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{
+                    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/zip").putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                            .putExtra(Intent.EXTRA_TITLE,"neverklear-evidence-"+System.currentTimeMillis()+".zip");
+                    pending=true;
+                    try { startActivityForResult(i,DESTINATION); }
+                    catch (RuntimeException ex) { pending=false; status.setText("Local document picker unavailable."); }
+                }).show();
+    }
+    @Override protected void onActivityResult(int r,int result,Intent data) {
+        super.onActivityResult(r,result,data);
+        if(r!=DESTINATION || !pending) return;
+        pending=false;
+        if(result!=RESULT_OK || data==null || data.getData()==null) { status.setText("No destination chosen."); return; }
+        Uri uri=data.getData();
+        String a=uri.getAuthority();
+        if(!"com.android.externalstorage.documents".equals(a) && !"com.android.providers.downloads.documents".equals(a)) {
+            status.setText("Destination rejected: select device storage or Downloads, not a third-party provider."); return;
+        }
+        if(!consent.isChecked() || !hasAccess()) { status.setText("Authorization no longer available."); return; }
+        running=true; cancelled=new AtomicBoolean(false);
+        final AtomicBoolean token=cancelled;
+        final boolean s=chosenSms,m=chosenMms;
+        start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
+        permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        status.setText("Acquiring accessible records. Keep this screen open.");
+        new Thread(()->{
+            String outcome;
+            try { outcome=new Exporter(getApplicationContext(),token).export(uri,s,m); }
+            catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence."; }
+            final String resultText=outcome;
+            runOnUiThread(()->{
+                if(isDestroyed()) return;
+                running=false; start.setEnabled(true); consent.setEnabled(true); consent.setChecked(false);
+                sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
+                cancel.setEnabled(false); progress.setVisibility(View.GONE);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                status.setText(resultText);
+            });
+        },"consented-export").start();
+    }
+    @Override protected void onStop() { super.onStop(); if(running) cancelled.set(true); }
+    @Override protected void onDestroy() { cancelled.set(true); super.onDestroy(); }
+}
+

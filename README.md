@@ -1,0 +1,26 @@
+# Neverklear Mobile Forensic Recovery
+
+**0.1.0-alpha — experimental; not validated for evidentiary use.**
+
+A visible, owner-authorized Android logical export tool. No internet permission, root, default-SMS role switching, background service, device unlock, or private-app database access. The application uses Android's ordinary runtime permission and respects provider restrictions. It never modifies the source message store.
+
+## Build
+Install JDK 17, Gradle 9.3.1 and Android SDK platform 37 (Android Studio Panda 3 patch 1 or newer). Set ANDROID_HOME or local.properties. Run:
+```powershell
+gradle --version
+gradle :app:assembleDebug :app:lintDebug
+```
+The debug APK is expected at app/build/outputs/apk/debug/app-debug.apk. Use a synthetic test phone first. Debug signing is not a production release. A Gradle wrapper and release signing are not yet included. No APK has been built in the authoring environment.
+
+## Operator workflow
+1. Obtain documented authorization; photograph device condition and document clock/time zone, device state and any installation or configuration changes. Consult a qualified examiner before altering a device intended for court.
+2. On a test device, install the APK normally, launch it visibly, have the owner/custodian confirm consent, choose source categories and grant Android's message permission if available. A denied or restricted permission is a stop condition. Do not bypass it.
+3. Confirm export, select a new file in local device storage or Downloads and remain in the app. The archive is staged in app-private cache and then copied to the selected destination. SHA-256 readback verification is required for success.
+4. Transfer the explicitly exported ZIP through normal USB file transfer or other authorized local means. Hash the ZIP independently on the workstation (PowerShell Get-FileHash -Algorithm SHA256). Match the displayed hash. Preserve the original and document transfer/custody; work on a copy.
+5. Use the desktop viewer: python desktop/viewer.py. Select the ZIP, verify its entry hashes, review warnings, and print the derived HTML report to PDF if desired.
+6. Compare visible conversations, timestamps, participants and attachment counts against the device; document inaccessible sources and discrepancies. Never describe this as a full physical extraction.
+
+Archive contents: SMS JSON records; MMS message, address and part JSON records; available raw part bytes; manifest with raw timestamp units, device clock/build metadata, issue counts, source counts and entry hashes. Thread IDs are provider IDs; no cross-device identity claims. Missing columns and denied providers are warnings, not silently converted to empty strings. Manifest is not self-hashed; record the whole ZIP hash externally. Archive is plaintext; protect it at rest. A live provider is not an atomic snapshot.
+
+See docs/VALIDATION.md and LOGS/ERRORS. Do not commit customer data, case metadata, APK signing keys, or exported evidence to this public repository.
+
