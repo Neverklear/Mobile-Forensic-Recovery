@@ -60,8 +60,13 @@ final class Exporter {
         MessageDigest d=MessageDigest.getInstance("SHA-256");
         zip.putNextEntry(new ZipEntry(name));
         byte[] buffer=new byte[65536]; int n;
-        while((n=input.read(buffer))!=-1){check();zip.write(buffer,0,n);d.update(buffer,0,n);}
-        zip.closeEntry(); hashes.put(name,hex(d.digest()));
+        try {
+            while((n=input.read(buffer))!=-1){check();zip.write(buffer,0,n);d.update(buffer,0,n);}
+            zip.closeEntry(); hashes.put(name,hex(d.digest()));
+        } catch (RuntimeException ex) {
+            // Once a ZIP entry has started, do not downgrade an interrupted stream to a provider warning.
+            throw new IOException("Entry stream failed",ex);
+        }
     }
     private void json(ZipOutputStream zip,String name,JSONObject data) throws Exception {
         try(InputStream in=new ByteArrayInputStream(data.toString().getBytes(StandardCharsets.UTF_8))){entry(zip,name,in);}
@@ -141,7 +146,6 @@ final class Exporter {
     }
     String export(Uri dest,boolean includeSms,boolean includeMms) throws Exception {
         File stage=File.createTempFile("acquisition-",".zip",context.getCacheDir());
-        boolean copyStarted=false;
         String start=Instant.now().toString();
         try {
             try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage)))){
@@ -166,7 +170,7 @@ final class Exporter {
             }
             String expected;
             try(InputStream in=new FileInputStream(stage)){expected=digest(in);}
-            check();copyStarted=true;
+            check();
             try(InputStream in=new FileInputStream(stage);OutputStream out=resolver.openOutputStream(dest,"w")){
                 if(out==null) throw new IOException("Destination unavailable");
                 byte[] b=new byte[65536];int n;

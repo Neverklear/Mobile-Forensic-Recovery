@@ -47,6 +47,13 @@ def verify(path):
             with z.open(name) as stream:
                 if hash_stream(stream) != digest:
                     raise ValueError("Entry hash mismatch")
+        from collections import defaultdict
+        children=defaultdict(list)
+        for n in names:
+            if "/parts/" in n or "/addresses/" in n:
+                children[n.split("/",2)[0]+"/"+n.split("/",2)[1]+"/"].append(n)
+        if sum(i.file_size for i in infos if i.filename.endswith(".json")) > 256*1024**2:
+            raise ValueError("JSON metadata exceeds viewer memory budget")
         records=[]
         for n in names:
             if n.startswith("sms/") or n.endswith("/message.json"):
@@ -55,8 +62,8 @@ def verify(path):
                 if n.startswith("mms/"):
                     prefix=n.rsplit("/",1)[0]+"/"
                     # Attachment bytes remain in ZIP; report only metadata and inline text.
-                    j["_parts"]=[read_json(z,p) for p in names if p.startswith(prefix+"parts/") and p.endswith(".json")]
-                    j["_addresses"]=[read_json(z,p) for p in names if p.startswith(prefix+"addresses/")]
+                    j["_parts"]=[read_json(z,p) for p in children[prefix] if p.startswith(prefix+"parts/") and p.endswith(".json")]
+                    j["_addresses"]=[read_json(z,p) for p in children[prefix] if p.startswith(prefix+"addresses/")]
                 records.append(j)
         if sum(r["_entry"].startswith("sms/") for r in records)!=manifest.get("sms_count") or sum(r["_entry"].startswith("mms/") for r in records)!=manifest.get("mms_count"):
             raise ValueError("Message count mismatch")
