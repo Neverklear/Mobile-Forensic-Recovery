@@ -61,7 +61,7 @@ public final class MainActivity extends Activity {
         start = new Button(this); start.setText("Choose local export destination"); root.addView(start);
         cancel = new Button(this); cancel.setText("Cancel acquisition"); cancel.setEnabled(false); root.addView(cancel);
         progress = new ProgressBar(this); progress.setVisibility(View.GONE); root.addView(progress);
-        status = new TextView(this); status.setTextSize(16); status.setText("Awaiting authorization."); root.addView(status);
+        status = new TextView(this); status.setTextSize(16); status.setTextIsSelectable(true); status.setText("Awaiting authorization."); root.addView(status);
         start.setOnClickListener(v -> choose());
         cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
     }
@@ -109,7 +109,7 @@ public final class MainActivity extends Activity {
         new Thread(()->{
             String outcome;
             try { outcome=new Exporter(getApplicationContext(),token).export(uri,s,m); }
-            catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence."; }
+            catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence. Temporary app-cache data may require authorized cleanup."; }
             final String resultText=outcome;
             runOnUiThread(()->{
                 if(isDestroyed()) return;

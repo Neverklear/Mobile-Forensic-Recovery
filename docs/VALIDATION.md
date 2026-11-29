@@ -18,3 +18,7 @@ Record device model/build, install method, app commit, APK SHA-256, fixture coun
 
 Known constraints: no contact-name enrichment, deleted recovery, other messaging apps or separate RCS database acquisition; no atomic snapshot; no guaranteed cleanup after process death; no production key management; report viewer has bounded input size. Complete these or explicitly accept scope limits before release.
 
+
+## Verified build baseline
+
+Run 46313613226 compiled and linted commit eff32c696ca0b4cd0d1011e2ca080b1ccc8c0700, verified a debug APK signature and passed ten desktop tests. Artifact storage quota prevented publication. Runtime results must be separately recorded per API.

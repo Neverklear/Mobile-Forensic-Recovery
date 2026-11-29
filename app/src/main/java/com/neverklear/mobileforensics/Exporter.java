@@ -151,6 +151,8 @@ final class Exporter {
             try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage)))){
                 if(includeSms) sms(zip);
                 if(includeMms) mms(zip);
+                if(includeSms && smsCount==0) issue("sms_zero_rows_observed");
+                if(includeMms && mmsCount==0) issue("mms_zero_rows_observed");
                 check();
                 JSONObject manifest=new JSONObject();
                 manifest.put("format_version",1);manifest.put("export_id",UUID.randomUUID().toString());
@@ -180,7 +182,8 @@ final class Exporter {
             try(InputStream in=resolver.openInputStream(dest)){
                 if(in==null||!expected.equals(digest(in))) throw new IOException("Readback verification failed");
             }
-            return "Export written and SHA-256 readback verified.\nSMS: "+smsCount+" • MMS: "+mmsCount+
+            check();
+            return (problems.length()==0 ? "Export written and SHA-256 readback verified." : "Export verified with source/schema warnings; inspect manifest before relying on it.")+"\nSMS: "+smsCount+" • MMS: "+mmsCount+
                    " • parts: "+partCount+"\nIssue categories: "+problems.length()+
                    "\nAccessible records only; compare with the messaging app.\nSHA-256: "+expected;
         }catch(Exception e){

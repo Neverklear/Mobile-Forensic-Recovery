@@ -1,0 +1,2 @@
+# Android static status review — 2026-11-29
+Inspection (not reproduced on physical device): selected source returning zero rows could produce a no-warning archive; final cancellation check missing after destination readback; SHA-256 result not selectable. Added zero-row warning, final cancellation check, explicit warning-status wording and selectable result. Failed acquisition UI now notes that private temporary cache may remain. Process death cleanup and blocked provider I/O are still unvalidated. No permissions or data-access scope were expanded.

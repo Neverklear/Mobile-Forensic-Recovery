@@ -10,7 +10,7 @@ Install JDK 17, Gradle 9.3.1 and Android SDK platform 37 (Android Studio Panda 3
 gradle --version
 gradle :app:assembleDebug :app:lintDebug
 ```
-The debug APK is expected at app/build/outputs/apk/debug/app-debug.apk. Use a synthetic test phone first. Debug signing is not a production release. A Gradle wrapper and release signing are not yet included. No APK has been built in the authoring environment.
+The debug APK is expected at app/build/outputs/apk/debug/app-debug.apk. Use a synthetic test phone first. Debug signing is not a production release. A Gradle wrapper and release signing are not yet included. CI run 46313613226 compiled and linted commit eff32c696ca0b4cd0d1011e2ca080b1ccc8c0700 and verified its debug APK signature. Artifact publication failed due to the GitHub account storage quota; no downloadable APK from that run is available. For a local build, use the commands above or scripts/Build-Android.ps1.
 
 ## Operator workflow
 1. Obtain documented authorization; photograph device condition and document clock/time zone, device state and any installation or configuration changes. Consult a qualified examiner before altering a device intended for court.

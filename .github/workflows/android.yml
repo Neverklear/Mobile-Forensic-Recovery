@@ -43,18 +43,32 @@ jobs:
             grep -E 'platforms;android-37|build-tools;37' sdk-packages.txt || true
           fi
       - name: Compile and lint
+        id: compile
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify debug APK and record digest
+        id: verify
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           sha256sum "$apk"
       - name: Publish debug APK
+        id: publish
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 7
+      - name: Report compilation and delivery separately
+        if: always()
+        env:
+          COMPILE: ${{ steps.compile.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+          PUBLISH: ${{ steps.publish.outcome }}
+        run: |
+          printf '### Android build\n- Compilation/lint: %s\n- APK verification: %s\n- Artifact delivery: %s\n' "$COMPILE" "$VERIFY" "$PUBLISH" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PUBLISH" = failure ]; then echo '::warning::APK artifact delivery failed; inspect upload logs and build locally if necessary.'; fi
   desktop:
     runs-on: ubuntu-24.04
     steps:
