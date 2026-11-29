@@ -8,6 +8,7 @@ import threading
 import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -24,7 +25,16 @@ def hash_stream(stream):
 def read_json(z, name):
     if z.getinfo(name).file_size > MAX_JSON:
         raise ValueError("JSON entry exceeds viewer limit")
-    value = json.loads(z.read(name))
+    def no_duplicates(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key]=value
+        return result
+    def reject_constant(value):
+        raise ValueError("Invalid JSON constant")
+    value = json.loads(z.read(name), object_pairs_hook=no_duplicates, parse_constant=reject_constant)
     if not isinstance(value, dict):
         raise ValueError("Expected a JSON object")
     return value
@@ -52,8 +62,11 @@ def verify_zip(stream):
         if any(not re.fullmatch(r"(?:manifest\.json|sms/[0-9]+\.json|mms/[0-9]+/(?:message\.json|addresses/[0-9]+\.json|parts/[0-9]+\.(?:json|bin)))",n) for n in names):
             raise ValueError("Unexpected entry path")
         manifest = read_json(z,"manifest.json")
-        if manifest.get("format_version") != 1:
+        if type(manifest.get("format_version")) is not int or manifest["format_version"] != 1:
             raise ValueError("Unknown archive version")
+        for field in ("sms_count","mms_count","part_count","address_count"):
+            if type(manifest.get(field)) is not int or manifest[field]<0:
+                raise ValueError("Invalid manifest count")
         hashes = manifest.get("entry_sha256")
         if not isinstance(hashes,dict) or set(hashes) != set(names)-{"manifest.json"}:
             raise ValueError("Manifest entry inventory mismatch")
@@ -104,8 +117,11 @@ def verify_zip(stream):
 
 def time_key(record):
     try:
+        unit=record.get("timestamp_unit")
+        if unit not in ("seconds","milliseconds"):
+            return -1
         raw=int(record["date"])
-        return raw * (1000 if record.get("timestamp_unit")=="seconds" else 1)
+        return raw * (1000 if unit=="seconds" else 1)
     except (KeyError,ValueError,TypeError):
         return -1
 
@@ -135,17 +151,27 @@ def filter_records(records, query="", thread=""):
     return [r for r in records if (not thread or str(r.get("thread_id",""))==thread)
             and (not query or query in (body(r)+" "+str(r.get("address",r.get("_addresses",[])))).casefold())]
 
-def report(manifest,records,digest):
+def attachments(record):
+    items=[]
+    for part in record.get("_parts",[]):
+        mime=part.get("ct") or "unknown type"
+        name=part.get("fn") or part.get("name") or "(unnamed)"
+        status=part.get("payload_status") or "unknown"
+        items.append(f"{name} | {mime} | {status} | {part.get('payload_entry') or 'no binary entry'}")
+    return "\n".join(items)
+
+def report(manifest,records,digest,scope="All records",total=None):
+    total=len(records) if total is None else total
     esc=lambda v:html.escape(str(v),quote=True)
     rows=[]
     for r in sorted(records,key=time_key):
         participants=r.get("address",r.get("_addresses",[]))
-        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
+        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(attachments(r))+"</td><td>"+esc(r.get("date","unknown"))+" "+esc(r.get("timestamp_unit","unknown"))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
     return ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
             "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}tr{break-inside:avoid}</style></head><body>"
             "<h1>Neverklear — derived logical export report</h1><p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
-            "<p>Archive SHA-256: "+esc(digest)+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
-            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Participants</th><th>Direction</th><th>Message / inline text</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
+            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
+            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Participants</th><th>Direction</th><th>Message / inline text</th><th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
 
 def main():
     root=tk.Tk()
@@ -196,7 +222,7 @@ def main():
         else:
             m,r,h=outcome
             state.update(manifest=m,records=r,digest=h)
-            render();save.config(state="normal")
+            render();save.config(state="normal");save_filtered.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
         if not p:return
@@ -204,23 +230,43 @@ def main():
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid SHA-256","Enter exactly 64 hexadecimal characters or leave blank.")
             return
-        state.clear();save.config(state="disabled");render()
+        state.clear();save.config(state="disabled");save_filtered.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
             try:results.put(verify(p,exp or None))
             except Exception as e:results.put(e)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)
-    def save_report():
+    def save_report(filtered=False):
         if not state:return
         p=filedialog.asksaveasfilename(defaultextension=".html",filetypes=[("Derived HTML","*.html")])
         if p:
+            created=False
             try:
-                with open(p,"x",encoding="utf-8") as f:f.write(report(state["manifest"],state["records"],state["digest"]))
-                status.set("Full derived report saved. Print to PDF if required.")
-            except Exception as e:messagebox.showerror("Save failed",type(e).__name__)
+                records=state["records"]
+                scope="All records"
+                if filtered:
+                    query=search.get()
+                    tid=thread.get().strip()
+                    records=filter_records(records,query,tid)
+                    scope=f"Filtered subset: text={query!r}; thread={tid!r}"
+                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]))
+                with open(p,"x",encoding="utf-8") as f:
+                    created=True
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                with open(p,"rb") as f:
+                    digest=hash_stream(f)
+                status.set("Derived report SHA-256: "+digest+" • Print to PDF if required.")
+            except Exception as e:
+                if created:
+                    messagebox.showerror("Save failed","Output may be incomplete. Quarantine this derived file. "+type(e).__name__)
+                else:
+                    messagebox.showerror("Save failed",type(e).__name__)
     opener=ttk.Button(bar,text="Open & verify ZIP",command=open_file);opener.pack(side="left")
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
+    save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
     ttk.Button(filters,text="Apply filter",command=render).pack(side="left")
     ttk.Label(root,textvariable=status,wraplength=1000).pack(padx=16,pady=8,anchor="w")
     root.mainloop()

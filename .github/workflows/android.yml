@@ -25,18 +25,32 @@ jobs:
         run: |
           sdkmanager --version
           sdkmanager --list --channel=3 > sdk-packages.txt
-          grep -E "platforms;android-37[[:space:]]|build-tools;37" sdk-packages.txt || true
-          sdkmanager --channel=3 "platforms;android-37" "build-tools;36.0.0"
-      - name: Preserve SDK inventory
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sdk-package-inventory
-          path: sdk-packages.txt
-          if-no-files-found: ignore
+          grep -E "platforms;android-37|build-tools;37" sdk-packages.txt || true
+          if grep -Eq '^[[:space:]]*platforms;android-37\.0[[:space:]]*\|' sdk-packages.txt; then
+            platform='platforms;android-37.0'
+          elif grep -Eq '^[[:space:]]*platforms;android-37[[:space:]]*\|' sdk-packages.txt; then
+            platform='platforms;android-37'
+          else
+            echo '::error::Neither baseline API 37 platform package is listed'
+            exit 1
+          fi
+          sdkmanager --channel=3 "$platform" "build-tools;36.0.0"
+          find "$ANDROID_HOME/platforms" -maxdepth 2 -name source.properties -print
+      - name: Log SDK inventory on failure
+        if: failure()
+        run: |
+          if [ -f sdk-packages.txt ]; then
+            grep -E 'platforms;android-37|build-tools;37' sdk-packages.txt || true
+          fi
       - name: Compile and lint
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug
-      - uses: actions/upload-artifact@v4
+      - name: Verify debug APK and record digest
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          sha256sum "$apk"
+      - name: Publish debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

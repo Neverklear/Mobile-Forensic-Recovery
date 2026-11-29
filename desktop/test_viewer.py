@@ -57,5 +57,28 @@ class ArchiveTests(unittest.TestCase):
                 z.writestr("manifest.json",json.dumps(m))
             self.assertEqual(len(verify(p)[1]),1)
 
+    def test_unknown_timestamp_units(self):
+        self.assertEqual(timestamp({"date":"1700000000","timestamp_unit":"unexpected"}),"Unknown")
+    def test_duplicate_json_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"bad.zip"
+            with ZipFile(p,"w") as z:
+                z.writestr("manifest.json",'{"format_version":1,"format_version":1}')
+            with self.assertRaisesRegex(ValueError,"Duplicate JSON key"):verify(p)
+    def test_boolean_manifest_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"bad.zip"
+            with ZipFile(p,"w") as z:
+                z.writestr("manifest.json",json.dumps({"format_version":1,"entry_sha256":{},"sms_count":False,"mms_count":0,"part_count":0,"address_count":0}))
+            with self.assertRaisesRegex(ValueError,"Invalid manifest count"):verify(p)
+    def test_report_scope_and_attachment(self):
+        r={"_entry":"mms/0/message.json","timestamp_unit":"seconds","date":"1700000000","_parts":[{"ct":"image/png","fn":"<synthetic>.png","payload_status":"stream_copied","payload_entry":"mms/0/parts/0.bin"}]}
+        out=report({},[r],"0"*64,"Filtered <subset>",3)
+        self.assertIn("1 of 3 records",out)
+        self.assertIn("Filtered &lt;subset&gt;",out)
+        self.assertIn("&lt;synthetic&gt;.png",out)
+        self.assertIn("mms/0/parts/0.bin",out)
+        self.assertIn("1700000000 seconds",out)
+
 if __name__=="__main__":unittest.main()
 

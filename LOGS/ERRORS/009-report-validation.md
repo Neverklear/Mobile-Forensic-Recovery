@@ -1,0 +1,3 @@
+# Report and JSON static review — 2026-11-29
+
+Inspection identified ambiguous duplicate JSON keys, permissive nonstandard constants, boolean counts accepted as integers, unknown timestamp units interpreted as milliseconds, and missing raw timestamp/attachment details in the report. Corrected strict parsing, count validation, unknown-unit handling, explicit report scope and attachment inventory. Added four regression cases. Filtered reports are clearly labeled as subsets with selected and total counts. Reports show generated UTC and independently computed output SHA-256; failed partial writes must be quarantined. Actual GUI rendering and retests pending.
