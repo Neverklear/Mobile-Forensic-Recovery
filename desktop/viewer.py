@@ -4,6 +4,8 @@ import html
 import json
 import re
 import tkinter as tk
+import threading
+import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,8 +29,20 @@ def read_json(z, name):
         raise ValueError("Expected a JSON object")
     return value
 
-def verify(path):
-    with ZipFile(path) as z:
+def verify(path, expected_sha256=None):
+    with open(path, 'rb') as stream:
+        original_hash = hash_stream(stream)
+        if expected_sha256 is not None and original_hash != expected_sha256.strip().lower():
+            raise ValueError('Archive differs from external SHA-256')
+        stream.seek(0)
+        manifest, records = verify_zip(stream)
+        stream.seek(0)
+        if hash_stream(stream) != original_hash:
+            raise ValueError('Archive changed during verification')
+    return manifest, records, original_hash
+
+def verify_zip(stream):
+    with ZipFile(stream) as z:
         infos = z.infolist()
         names = [i.filename for i in infos]
         if len(names) > MAX_ENTRIES or len(set(names)) != len(names):
@@ -44,8 +58,10 @@ def verify(path):
         if not isinstance(hashes,dict) or set(hashes) != set(names)-{"manifest.json"}:
             raise ValueError("Manifest entry inventory mismatch")
         for name,digest in hashes.items():
-            with z.open(name) as stream:
-                if hash_stream(stream) != digest:
+            if not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
+                raise ValueError('Malformed entry digest')
+            with z.open(name) as entry_stream:
+                if hash_stream(entry_stream) != digest:
                     raise ValueError("Entry hash mismatch")
         from collections import defaultdict
         children=defaultdict(list)
@@ -54,6 +70,21 @@ def verify(path):
                 children[n.split("/",2)[0]+"/"+n.split("/",2)[1]+"/"].append(n)
         if sum(i.file_size for i in infos if i.filename.endswith(".json")) > 256*1024**2:
             raise ValueError("JSON metadata exceeds viewer memory budget")
+        name_set=set(names)
+        for prefix, entries in children.items():
+            if prefix+"message.json" not in name_set:
+                raise ValueError("Orphan MMS child")
+            for n in entries:
+                if n.endswith(".bin") and n[:-4]+".json" not in name_set:
+                    raise ValueError("Orphan attachment")
+                if "/parts/" in n and n.endswith(".json"):
+                    part=read_json(z,n)
+                    payload=part.get("payload_entry")
+                    if part.get("payload_status")=="stream_copied":
+                        if payload!=n[:-5]+".bin" or payload not in name_set:
+                            raise ValueError("Missing or mismatched attachment")
+                    elif n[:-5]+".bin" in name_set or payload is not None:
+                        raise ValueError("Unexpected attachment")
         records=[]
         for n in names:
             if n.startswith("sms/") or n.endswith("/message.json"):
@@ -69,9 +100,7 @@ def verify(path):
             raise ValueError("Message count mismatch")
         if sum("/parts/" in n and n.endswith(".json") for n in names)!=manifest.get("part_count") or sum("/addresses/" in n for n in names)!=manifest.get("address_count"):
             raise ValueError("Child count mismatch")
-    with open(path,"rb") as stream:
-        archive_hash=hash_stream(stream)
-    return manifest,records,archive_hash
+    return manifest,records
 
 def time_key(record):
     try:
@@ -93,54 +122,108 @@ def body(record):
         return str(record.get("body") or "")
     return "\n".join([str(record.get("sub") or "")]+[str(p.get("text") or "") for p in record.get("_parts",[])])
 
+def direction(record):
+    field="type" if record["_entry"].startswith("sms/") else "msg_box"
+    labels={"1":"Incoming","2":"Outgoing","3":"Draft","4":"Outbox"}
+    if field=="type":
+        labels.update({"5":"Failed","6":"Queued"})
+    value=str(record.get(field,""))
+    return labels.get(value,"Unknown ("+value+")")
+
+def filter_records(records, query="", thread=""):
+    query=query.casefold().strip()
+    return [r for r in records if (not thread or str(r.get("thread_id",""))==thread)
+            and (not query or query in (body(r)+" "+str(r.get("address",r.get("_addresses",[])))).casefold())]
+
 def report(manifest,records,digest):
     esc=lambda v:html.escape(str(v),quote=True)
     rows=[]
     for r in sorted(records,key=time_key):
         participants=r.get("address",r.get("_addresses",[]))
-        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(body(r))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
+        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
     return ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
             "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}tr{break-inside:avoid}</style></head><body>"
             "<h1>Neverklear — derived logical export report</h1><p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
             "<p>Archive SHA-256: "+esc(digest)+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
-            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Participants</th><th>Message / inline text</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
+            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Participants</th><th>Direction</th><th>Message / inline text</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
 
 def main():
-    root=tk.Tk();root.title("Neverklear Mobile Forensic Recovery — alpha viewer");root.geometry("980x660")
+    root=tk.Tk()
+    root.title("Neverklear Mobile Forensic Recovery — alpha viewer")
+    root.geometry("1080x720")
+    root.minsize(760,500)
     state={}
+    results=queue.Queue()
     status=tk.StringVar(value="Select an authorized local archive. Original is not modified.")
+    expected=tk.StringVar()
+    search=tk.StringVar()
+    thread=tk.StringVar()
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
     bar=ttk.Frame(root);bar.pack(fill="x",padx=16)
-    box=tk.Text(root,wrap="word");box.pack(fill="both",expand=True,padx=16,pady=12);box.config(state="disabled")
+    hashbar=ttk.Frame(root);hashbar.pack(fill="x",padx=16,pady=6)
+    ttk.Label(hashbar,text="External SHA-256 (optional)").pack(side="left")
+    ttk.Entry(hashbar,textvariable=expected).pack(side="left",fill="x",expand=True,padx=8)
+    filters=ttk.Frame(root);filters.pack(fill="x",padx=16,pady=6)
+    ttk.Label(filters,text="Search message / participant").pack(side="left")
+    ttk.Entry(filters,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
+    ttk.Label(filters,text="Thread ID").pack(side="left")
+    ttk.Entry(filters,textvariable=thread,width=12).pack(side="left",padx=8)
+    panel=ttk.Frame(root);panel.pack(fill="both",expand=True,padx=16,pady=12)
+    box=tk.Text(panel,wrap="word")
+    sb=ttk.Scrollbar(panel,orient="vertical",command=box.yview)
+    box.configure(yscrollcommand=sb.set,state="disabled")
+    sb.pack(side="right",fill="y");box.pack(side="left",fill="both",expand=True)
+    def render():
+        box.config(state="normal");box.delete("1.0","end")
+        if state:
+            selected=filter_records(state["records"],search.get(),thread.get().strip())
+            m=state["manifest"]
+            box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
+            for rec in sorted(selected,key=time_key)[:500]:
+                box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+body(rec)+"\n\n")
+            status.set(f"Verified archive • {len(selected)} matching / {len(state['records'])} total • preview limited to 500 • full report includes all records. Completeness not verified.")
+        box.config(state="disabled")
+    def poll():
+        try:
+            outcome=results.get_nowait()
+        except queue.Empty:
+            root.after(100,poll)
+            return
+        opener.config(state="normal")
+        if isinstance(outcome,Exception):
+            status.set("Verification failed. Do not rely on this archive.")
+            messagebox.showerror("Cannot verify",type(outcome).__name__)
+        else:
+            m,r,h=outcome
+            state.update(manifest=m,records=r,digest=h)
+            render();save.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
         if not p:return
-        state.clear();save.config(state="disabled");box.config(state="normal");box.delete("1.0","end");box.config(state="disabled")
-        try:
-            m,r,h=verify(p)
-            state.update(manifest=m,records=r,digest=h)
-            status.set("Entry hashes verified; completeness NOT verified. Records: "+str(len(r)))
-            box.config(state="normal")
-            box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
-            for rec in sorted(r,key=time_key):
-                box.insert("end",timestamp(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+body(rec)+"\n\n")
-            box.config(state="disabled");save.config(state="normal")
-        except Exception as e:
-            state.clear();status.set("Verification failed; do not rely on this archive.")
-            messagebox.showerror("Cannot verify",type(e).__name__+": "+str(e))
+        exp=expected.get().strip().lower()
+        if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
+            messagebox.showerror("Invalid SHA-256","Enter exactly 64 hexadecimal characters or leave blank.")
+            return
+        state.clear();save.config(state="disabled");render()
+        opener.config(state="disabled");status.set("Verifying archive.")
+        def worker():
+            try:results.put(verify(p,exp or None))
+            except Exception as e:results.put(e)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll)
     def save_report():
         if not state:return
         p=filedialog.asksaveasfilename(defaultextension=".html",filetypes=[("Derived HTML","*.html")])
         if p:
             try:
                 with open(p,"x",encoding="utf-8") as f:f.write(report(state["manifest"],state["records"],state["digest"]))
-                status.set("Derived report saved. Print to PDF if required.")
+                status.set("Full derived report saved. Print to PDF if required.")
             except Exception as e:messagebox.showerror("Save failed",type(e).__name__)
-    ttk.Button(bar,text="Open & verify ZIP",command=open_file).pack(side="left")
-    save=ttk.Button(bar,text="Save derived HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
-    ttk.Label(root,textvariable=status,wraplength=900).pack(padx=16,pady=8,anchor="w")
+    opener=ttk.Button(bar,text="Open & verify ZIP",command=open_file);opener.pack(side="left")
+    save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
+    ttk.Button(filters,text="Apply filter",command=render).pack(side="left")
+    ttk.Label(root,textvariable=status,wraplength=1000).pack(padx=16,pady=8,anchor="w")
     root.mainloop()
 
 if __name__=="__main__":
     main()
-

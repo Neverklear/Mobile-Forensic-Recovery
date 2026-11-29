@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
-from viewer import verify, report
+from viewer import verify, report, filter_records, direction, timestamp
 
 class ArchiveTests(unittest.TestCase):
     def fixture(self, path, tamper=False):
@@ -24,6 +24,38 @@ class ArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"test.zip";self.fixture(p,True)
             with self.assertRaises(ValueError):verify(p)
+
+    def test_external_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.zip";self.fixture(p)
+            correct=hashlib.sha256(p.read_bytes()).hexdigest()
+            self.assertEqual(verify(p,correct)[2],correct)
+            with self.assertRaises(ValueError):verify(p,"0"*64)
+    def test_filters_and_timestamp(self):
+        r={"_entry":"sms/0.json","thread_id":"7","type":"1","body":"Synthetic Message","timestamp_unit":"milliseconds","date":"1700000000000"}
+        self.assertEqual(filter_records([r],"MESSAGE","7"),[r])
+        self.assertEqual(filter_records([r],"MESSAGE","8"),[])
+        self.assertEqual(direction(r),"Incoming")
+        self.assertEqual(timestamp(r),"2023-11-14T22:13:20+00:00")
+    def test_orphan_attachment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.zip"
+            name="mms/0/parts/0.bin";data=b"synthetic"
+            m={"format_version":1,"entry_sha256":{name:hashlib.sha256(data).hexdigest()},"sms_count":0,"mms_count":0,"part_count":0,"address_count":0}
+            with ZipFile(p,"w") as z:
+                z.writestr(name,data);z.writestr("manifest.json",json.dumps(m))
+            with self.assertRaises(ValueError):verify(p)
+    def test_mms_attachment_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.zip"
+            rows={"mms/0/message.json":json.dumps({"source":"mms","timestamp_unit":"seconds","date":"1700000000"}).encode(),
+                  "mms/0/parts/0.json":json.dumps({"payload_status":"stream_copied","payload_entry":"mms/0/parts/0.bin"}).encode(),
+                  "mms/0/parts/0.bin":b"synthetic"}
+            m={"format_version":1,"entry_sha256":{k:hashlib.sha256(x).hexdigest() for k,x in rows.items()},"sms_count":0,"mms_count":1,"part_count":1,"address_count":0}
+            with ZipFile(p,"w") as z:
+                for k,x in rows.items():z.writestr(k,x)
+                z.writestr("manifest.json",json.dumps(m))
+            self.assertEqual(len(verify(p)[1]),1)
 
 if __name__=="__main__":unittest.main()
 

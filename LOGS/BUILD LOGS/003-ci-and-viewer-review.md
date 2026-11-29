@@ -1,0 +1,3 @@
+# 2026-11-29 — CI diagnosis and offline viewer improvements
+
+Second CI run 46307674240: desktop synthetic tests passed, Android setup failed before compile because sdkmanager tools is deprecated. Fixed explicit package list. Reviewed offline archive verification and improved hash binding, attachment relationships, asynchronous verification, direction and filters. Added regression cases. An initial connector script failed JavaScript parsing before any writes; corrected the quoting and retried. No Android compile or runtime results yet. No permission workaround, deleted-message recovery, or separate private RCS acquisition added. Actual case use remains blocked by validation.
