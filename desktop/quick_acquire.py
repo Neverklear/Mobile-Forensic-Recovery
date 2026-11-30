@@ -146,6 +146,7 @@ def main():
         else:
             messagebox.showerror("Selection limit","The alpha acquisition supports up to 50 conversations.")
             return
+        authorization.set(False)
         table.set(iid,"check","☑" if iid in selected else "☐")
         count.set(f"{len(selected)} selected • {len(loaded_catalog.get('conversations',[]))} available")
     table.bind("<Double-1>",toggle)
@@ -208,9 +209,8 @@ def main():
             remember()
             try:
                 ids,group_ids=selected_contact_threads(index,sorted(checked))
-                existing=set(selected)
-                if len(existing.union(ids))>50:
-                    raise ValueError("Combined selection exceeds 50 conversations. Clear existing selection first.")
+                if not ids:
+                    raise ValueError("No matching conversations")
             except ValueError as exc:
                 messagebox.showerror("Contact selection",str(exc),parent=dialog)
                 return
@@ -221,23 +221,35 @@ def main():
                 "from other participants. Include these group conversations?",
                 default="no",parent=dialog):
                 return
+            # Replace any prior selection; a contact-scoped export must not
+            # silently include threads selected during another investigation.
+            selected.clear()
             selected.update(ids)
+            authorization.set(False)
             display_rows()
-            status.set(f"Selected {len(ids)} conversation(s) by contact/number "
-                       "within the loaded date range. Review selections before acquisition.")
+            status.set(f"Selected ONLY {len(ids)} conversation(s) for the chosen contact number(s). "
+                       "Review them and re-confirm acquisition authorization.")
             dialog.destroy()
         bottom_row=ttk.Frame(dialog);bottom_row.pack(fill="x",padx=12,pady=12)
-        ttk.Button(bottom_row,text="Add matching conversations",command=apply).pack(side="right")
+        ttk.Button(bottom_row,text="Use only these contacts",command=apply).pack(side="right")
         ttk.Button(bottom_row,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
         ttk.Label(bottom_row,text="Ctrl/Shift-click to choose multiple entries.").pack(side="left")
     actions=ttk.Frame(browser);actions.pack(fill="x")
     ttk.Label(actions,text="Double-click a conversation to select or deselect.").pack(side="left")
     ttk.Button(actions,text="Select by contact…",command=choose_by_contact).pack(side="left",padx=12)
-    ttk.Button(actions,text="Clear selection",
-               command=lambda:(selected.clear(),display_rows())).pack(side="right")
-    ttk.Button(actions,text="Select first 50",
-               command=lambda:(selected.update([r["thread_id"] for r in
-                  loaded_catalog.get("conversations",[])[:50]]),display_rows())).pack(side="right",padx=8)
+    def clear_selection():
+        selected.clear()
+        authorization.set(False)
+        display_rows()
+    def select_visible():
+        # Explicitly replace the selection; never exceed 50 or add hidden rows.
+        selected.clear()
+        selected.update(table.get_children()[:50])
+        authorization.set(False)
+        display_rows()
+    ttk.Button(actions,text="Clear selection",command=clear_selection).pack(side="right")
+    ttk.Button(actions,text="Select first 50 visible",
+               command=select_visible).pack(side="right",padx=8)
     acquisition=ttk.LabelFrame(window,text="4  ·  Acquire, verify, and export",padding=8)
     acquisition.pack(fill="both",expand=True,padx=16,pady=5)
     buttons=ttk.Frame(acquisition);buttons.pack(fill="x")
@@ -361,7 +373,7 @@ def main():
             emit("rcs_access_changed",(phone,allow,before,after))
         background(work)
     def load_catalog():
-        nonlocal loaded_scope,loaded_serial,loaded_case
+        nonlocal loaded_catalog,loaded_scope,loaded_serial,loaded_case
         try:
             value=serial_required()
             chosen_range=range_scope()
@@ -372,7 +384,12 @@ def main():
             destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Scope error",str(exc));return
-        selected.clear();display_rows()
+        # Invalidate old catalog immediately; stale contacts must not be reused
+        # while a different phone, scope, or case is being loaded.
+        loaded_catalog={}
+        selected.clear()
+        authorization.set(False)
+        display_rows()
         loaded_scope=None
         loaded_serial=None
         loaded_case=None
@@ -396,7 +413,7 @@ def main():
             dest=destination_folder/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
-            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled),state,value))
+            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled),state,value,opts["case"]))
         background(work)
     def acquire():
         try:
@@ -566,7 +583,7 @@ def main():
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
                 loaded_serial=value[4]
-                loaded_case=case.get()
+                loaded_case=value[5]
                 restricted_probe_cache[value[4]]=value[3]
                 selected.clear();display_rows()
                 reconciliation=loaded_catalog.get("catalog_normalization",{})
