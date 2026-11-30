@@ -17,7 +17,18 @@ class ContactSelectionTests(unittest.TestCase):
         wife=matching_contacts(self.index,"ice wife")
         self.assertEqual(len(wife),1)
         i=self.index.index(wife[0])
-        self.assertEqual(selected_contact_threads(self.index,[i]),(["11","12"],["12"]))
+        self.assertEqual(selected_contact_threads(self.index,[i]),(["11","12"],[]))
+
+    def test_two_observed_addresses_do_not_prove_group_chat(self):
+        # A one-to-one MMS thread commonly includes the handset's own number.
+        self.assertEqual(self.index[self.index.index(
+            matching_contacts(self.index,"ice wife")[0])]["group_threads"],set())
+
+    def test_group_is_only_labeled_when_source_confirms_it(self):
+        self.catalog["conversations"][1]["group_conversation_confirmed"]=True
+        index=contact_index(self.catalog)
+        wife=matching_contacts(index,"ice wife")[0]
+        self.assertEqual(wife["group_threads"],{"12"})
 
     def test_different_numbers_same_name_are_distinct(self):
         matches=matching_contacts(self.index,"Chris Bodnar")
