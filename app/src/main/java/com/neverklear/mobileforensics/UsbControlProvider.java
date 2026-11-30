@@ -391,17 +391,25 @@ public final class UsbControlProvider extends ContentProvider {
                 context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
                     PackageManager.PERMISSION_GRANTED);
         Map<String,String> labels=new LinkedHashMap<>();
-        for(Long id:chosen){
-            Preview a=smsFound.get(Long.toString(id));
-            Preview b=mmsFound.get(Long.toString(id));
+        // The all-conversation request has no selected IDs. Annotate its
+        // observed addresses too, within AcquisitionScope's 200-label cap.
+        List<String> labelThreads=allThreads?orderedObservedThreads(smsFound,mmsFound):
+                new ArrayList<>();
+        if(!allThreads)for(Long id:chosen)labelThreads.add(Long.toString(id));
+        for(String id:labelThreads){
+            Preview a=smsFound.get(id);
+            Preview b=mmsFound.get(id);
             if(a!=null)for(String address:a.addresses){
+                if(labels.size()>=200)break;
                 String name=resolver.contactName(address);
                 if(name!=null)labels.put(address,name);
             }
             if(b!=null)for(String address:b.addresses){
+                if(labels.size()>=200)break;
                 String name=resolver.contactName(address);
                 if(name!=null)labels.put(address,name);
             }
+            if(labels.size()>=200)break;
         }
         Job job;
         synchronized(LOCK){
