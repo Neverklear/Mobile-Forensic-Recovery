@@ -14,6 +14,7 @@ PACKAGE="com.neverklear.mobileforensics"
 URI="content://"+PACKAGE+".usb"
 SERIAL=re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 CATALOG=re.compile(r"catalog-[A-Za-z0-9_.-]{1,128}\.json\Z")
+CONTACTS=re.compile(r"contacts-[A-Za-z0-9_.-]{1,128}\\.json\\Z")
 EVIDENCE=re.compile(r"evidence-[a-f0-9-]{36}\.zip\Z")
 DIGEST=re.compile(r"[0-9a-f]{64}\Z")
 RESPONSE=re.compile(r"payload=([A-Za-z0-9_-]+)")
@@ -22,7 +23,7 @@ def available(adb=None,runner=subprocess.run):
 def call(serial,method,data=None,adb=None,runner=subprocess.run):
     if not isinstance(serial,str) or not SERIAL.fullmatch(serial):
         raise ValueError("Invalid ADB serial")
-    if method not in ("ping","catalog","acquire","status","cancel"):
+    if method not in ("ping","contacts","catalog","acquire","status","cancel"):
         raise ValueError("Unknown phone command")
     if method!="ping" and not isinstance(data,dict):
         raise ValueError("Missing command data")
@@ -46,7 +47,7 @@ def call(serial,method,data=None,adb=None,runner=subprocess.run):
         raise RuntimeError(str(payload.get("error","Phone rejected request"))[:400])
     return payload
 def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
-            start_ms=None,end_ms=None,all_threads=False):
+            start_ms=None,end_ms=None,all_threads=False,contact_id=None):
     if type(days)!=int or days not in (0,7,30,90,365):
         raise ValueError("Invalid date window")
     if type(sms)!=bool or type(mms)!=bool or not(sms or mms):
@@ -59,6 +60,11 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
         raise ValueError("Choose a valid acquisition scope")
     if all_threads and threads is not None:
         raise ValueError("All conversations and selected thread IDs are mutually exclusive")
+    if contact_id is not None:
+        if not isinstance(contact_id,str) or not re.fullmatch(r"[1-9][0-9]{0,17}",contact_id):
+            raise ValueError("Invalid phone contact ID")
+        if all_threads:
+            raise ValueError("Contact-only and all-conversation scopes are mutually exclusive")
     if threads is not None:
         if not isinstance(threads,(tuple,list)) or not 1<=len(threads)<=50:
             raise ValueError("Select 1–50 conversations")
@@ -67,6 +73,7 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
         if len(set(threads))!=len(threads):raise ValueError("Duplicate conversations")
     result={"days":days,"sms":sms,"mms":mms,"media":media,
             "threads":list(threads or []),"all_threads":all_threads,"case":case}
+    if contact_id is not None:result["contact_id"]=contact_id
     if start_ms is not None or end_ms is not None:
         if (type(start_ms)!=int or type(end_ms)!=int or
                 start_ms<=0 or end_ms<=start_ms or end_ms>253402300799999):
@@ -165,7 +172,7 @@ def check_catalog(data):
     }
     return data["conversations"]
 def private_file(serial,filename,destination,adb=None):
-    if not CATALOG.fullmatch(filename) and not EVIDENCE.fullmatch(filename):
+    if not CATALOG.fullmatch(filename) and not CONTACTS.fullmatch(filename) and not EVIDENCE.fullmatch(filename):
         raise ValueError("Unsafe private phone filename")
     proc=subprocess.Popen([adb or adb_executable(),"-s",serial,"exec-out",
            "run-as",PACKAGE,"cat","files/usb-control/"+filename],
@@ -177,6 +184,58 @@ def private_file(serial,filename,destination,adb=None):
     if proc.returncode:
         raise RuntimeError("ADB run-as unavailable (requires debug APK): "+
                           stderr.decode("utf-8","replace")[:250])
+def check_contacts(data):
+    if not isinstance(data,dict) or data.get("schema")!="neverklear.usb_contacts.v1":
+        raise ValueError("Invalid phone contacts format")
+    rows=data.get("contacts")
+    if not isinstance(rows,list) or len(rows)>5000:
+        raise ValueError("Invalid phone contacts count")
+    seen=set()
+    for row in rows:
+        if not isinstance(row,dict):
+            raise ValueError("Invalid phone contact")
+        cid=row.get("contact_id")
+        name=row.get("name")
+        nums=row.get("numbers")
+        if not isinstance(cid,str) or not re.fullmatch(r"[1-9][0-9]{0,17}",cid) or cid in seen:
+            raise ValueError("Invalid or duplicate phone contact ID")
+        seen.add(cid)
+        if not isinstance(name,str) or not 1<=len(name)<=200:
+            raise ValueError("Invalid contact display name")
+        if not isinstance(nums,list) or not 1<=len(nums)<=24:
+            raise ValueError("Invalid contact numbers")
+        if any(not isinstance(num,str) or not 1<=len(num)<=256 for num in nums):
+            raise ValueError("Invalid phone number")
+    return rows
+
+
+def contacts(serial,adb=None,runner=subprocess.run,reader=None):
+    """Fetch *only* the phone's contacts directory, never its message catalog."""
+    reply=call(serial,"contacts",{},adb,runner)
+    name=reply.get("filename")
+    sha=reply.get("sha256")
+    if not isinstance(name,str) or not CONTACTS.fullmatch(name):
+        raise ValueError("Invalid contacts file name")
+    if not isinstance(sha,str) or not DIGEST.fullmatch(sha):
+        raise ValueError("Invalid contacts file hash")
+    if reader is None:
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            private_file(serial,name,stream,adb)
+            stream.flush()
+            stream.seek(0,os.SEEK_END)
+            if stream.tell()>8*1024*1024:
+                raise ValueError("Contact directory too large")
+            stream.seek(0)
+            raw=stream.read(8*1024*1024+1)
+    else:
+        raw=reader(serial,name)
+    if len(raw)>8*1024*1024 or hashlib.sha256(raw).hexdigest()!=sha:
+        raise ValueError("Contacts transfer SHA-256 or size invalid")
+    parsed=json.loads(raw.decode("utf-8"))
+    check_contacts(parsed)
+    return parsed,sha
+
+
 def catalog(serial,config,adb=None,runner=subprocess.run,reader=None):
     response=call(serial,"catalog",config,adb,runner)
     name=response.get("filename");sha=response.get("sha256")
