@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 from zipfile import ZipFile
-from adb_bridge import parse_devices,validate_remote,pull_verified,sha256_file,device_sha256,discover_exports
+from adb_bridge import parse_devices,validate_remote,pull_verified,sha256_file,device_sha256,discover_exports,default_import_folder,destination_for_export
 
 
 class BridgeTests(unittest.TestCase):
@@ -147,6 +147,28 @@ class BridgeTests(unittest.TestCase):
             return CompletedProcess(argv,1,"","permission denied")
         with self.assertRaisesRegex(RuntimeError,"Failed to list"):
             discover_exports("abc123",adb="adb",runner=broken)
+
+
+    def test_destination_is_local_and_retains_phone_zip_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote="/sdcard/Download/neverklear-evidence-1796056188519.zip"
+            self.assertEqual(destination_for_export(tmp,remote),
+                             Path(tmp)/"neverklear-evidence-1796056188519.zip")
+            with self.assertRaisesRegex(ValueError,"absolute"):
+                destination_for_export("This PC/Pixel/Download",remote)
+            with self.assertRaisesRegex(ValueError,"timestamp-named"):
+                destination_for_export(tmp,"/sdcard/Download/unrelated.zip")
+            target=Path(tmp)/"not-a-directory"
+            target.write_text("contents")
+            with self.assertRaisesRegex(ValueError,"not a directory"):
+                destination_for_export(target,remote)
+
+    def test_default_folder_is_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = {"LOCALAPPDATA":tmp} if __import__("os").name=="nt" else {"XDG_DATA_HOME":tmp}
+            expected=Path(tmp)/"Neverklear"/"ForensicImports"
+            self.assertEqual(default_import_folder(environ=base,home=Path(tmp)),expected)
+            self.assertTrue(expected.is_absolute())
 
     def test_mismatch_quarantine(self):
         with tempfile.TemporaryDirectory() as tmp:

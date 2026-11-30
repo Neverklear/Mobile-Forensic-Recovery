@@ -88,6 +88,36 @@ def discover_exports(serial, adb=None, runner=subprocess.run):
     # The Android app names ZIPs with epoch milliseconds; newest shown first.
     return sorted(found, key=lambda path:int(path.rsplit("/",1)[-1].split("-")[-1][:-4]), reverse=True)
 
+def default_import_folder(environ=None, home=None):
+    """Local, non-cloud-synced-by-default import location, not encrypted storage.
+
+    This path is a convenience default. Operators must protect their case data.
+    """
+    env = os.environ if environ is None else environ
+    user_home = Path.home() if home is None else Path(home)
+    if os.name == "nt":
+        base = env.get("LOCALAPPDATA") or str(user_home / "AppData" / "Local")
+    else:
+        base = env.get("XDG_DATA_HOME") or str(user_home / ".local" / "share")
+    return Path(base).expanduser() / "Neverklear" / "ForensicImports"
+
+
+def destination_for_export(folder, remote):
+    """Derive workstation filename from validated, explicitly selected phone ZIP."""
+    path = validate_remote(remote)
+    filename = path.rsplit("/", 1)[-1]
+    if not EXPORT_FILENAME.fullmatch(filename):
+        raise ValueError("Select a timestamp-named Neverklear phone export")
+    if not folder:
+        raise ValueError("Select a protected workstation case folder")
+    root = Path(folder).expanduser()
+    if not root.is_absolute():
+        raise ValueError("Workstation case folder must be an absolute local filesystem path")
+    if root.exists() and not root.is_dir():
+        raise ValueError("Workstation case path is not a directory")
+    return root / filename
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as stream:

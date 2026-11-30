@@ -9,7 +9,8 @@ import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
 from contact_labels import load_labels, annotations
-from adb_bridge import list_devices, discover_exports, pull_verified, sha256_file
+from adb_bridge import (list_devices, discover_exports, pull_verified, sha256_file,
+                        default_import_folder, destination_for_export)
 from attachments import export_attachment
 import os
 from pathlib import Path
@@ -245,6 +246,7 @@ def main():
     thread=tk.StringVar()
     connected_serial=tk.StringVar()
     remote_zip=tk.StringVar(value="")
+    local_case_dir=tk.StringVar(value=str(default_import_folder()))
     selected_part=tk.StringVar()
     usb_approved=tk.BooleanVar(value=False)
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
@@ -292,10 +294,12 @@ def main():
         opener.config(state="normal")
         usb_pull.config(state="normal")
         if isinstance(outcome,Exception):
-            status.set("Verification failed. Do not rely on this archive.")
-            messagebox.showerror("Cannot verify",type(outcome).__name__)
+            status.set("Verification or transfer failed. Do not rely on incomplete files.")
+            usb_status.set("Transfer/verification failed; source phone ZIP unchanged.")
+            messagebox.showerror("Cannot verify",type(outcome).__name__+": "+str(outcome))
         else:
             m,r,h,external_verified,source_path=outcome
+            usb_status.set("Verified local archive: "+str(source_path))
             state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path)
             part_entries=sorted(k for k in m.get("entry_sha256",{}) if k.endswith(".bin"))
             part_selector.configure(values=part_entries)
@@ -374,6 +378,22 @@ def main():
             # Intentionally no automatic selection or transfer.
         root.after(100,check)
 
+    def choose_local_case_folder():
+        initial=Path(local_case_dir.get()).expanduser()
+        if not initial.is_dir():
+            initial=initial.parent if initial.parent.is_dir() else Path.home()
+        selected=filedialog.askdirectory(title="Choose protected local case folder",
+                                         initialdir=str(initial),mustexist=True)
+        if not selected:
+            return
+        directory=Path(selected).expanduser()
+        if not directory.is_absolute() or not directory.is_dir():
+            messagebox.showerror("Local folder required","Choose an existing workstation folder, not the phone's MTP location.")
+            return
+        local_case_dir.set(str(directory))
+        usb_status.set("Workstation destination: "+str(directory)+
+                       " (plaintext ZIP; protect the folder).")
+
     def retrieve_usb():
         if not usb_approved.get():
             messagebox.showerror("Authorization required","Confirm authorization for this particular device and transfer.")
@@ -393,17 +413,26 @@ def main():
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid optional SHA-256","Enter 64 hex characters or leave blank to calculate automatically.")
             return
-        dst=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Evidence ZIP","*.zip")])
-        if not dst:return
-        if os.path.exists(dst):
-            messagebox.showerror("Destination exists","Select a new path; evidence files are never overwritten.")
+        try:
+            dst=destination_for_export(local_case_dir.get(),remote)
+            local_folder=Path(local_case_dir.get()).expanduser()
+            # Only the dedicated local default may be created automatically.
+            # Operator-chosen custom case folders must already exist.
+            if local_folder==default_import_folder() and not local_folder.exists():
+                local_folder.mkdir(parents=True,exist_ok=True)
+            if not local_folder.is_dir():
+                raise ValueError("Choose an existing protected workstation case folder")
+            if dst.exists() or Path(str(dst)+".transfer.json").exists():
+                raise FileExistsError("This export was already imported to the selected folder. Open that local ZIP or select a different case folder; evidence files will not be overwritten.")
+        except (OSError,ValueError) as exc:
+            messagebox.showerror("Local destination unavailable",str(exc))
             return
         state.clear();render()
         part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[])
         save.config(state="disabled");save_filtered.config(state="disabled")
         label_button.config(state="disabled");clear_button.config(state="disabled")
         opener.config(state="disabled");usb_pull.config(state="disabled")
-        status.set("Calculating source ZIP hash on phone, then pulling and checking against workstation SHA-256...")
+        status.set("Reading phone ZIP SHA-256 and transferring to protected PC folder: "+str(dst))
         def worker():
             try: results.put((*pull_verified(serial,remote,dst,exp or None,verify),bool(exp),dst))
             except Exception as exc: results.put(exc)
@@ -517,6 +546,13 @@ def main():
     export_selector=ttk.Combobox(usbrow,textvariable=remote_zip,state="readonly",values=[],width=50)
     export_selector.pack(side="left",fill="x",expand=True,padx=8)
     device_selector.bind("<<ComboboxSelected>>",lambda event: scan_phone_exports())
+    localrow=ttk.Frame(usb);localrow.pack(fill="x",pady=4)
+    ttk.Label(localrow,text="Save on PC").pack(side="left")
+    ttk.Entry(localrow,textvariable=local_case_dir,state="readonly").pack(
+        side="left",fill="x",expand=True,padx=8)
+    ttk.Button(localrow,text="Choose PC case folder",command=choose_local_case_folder).pack(side="left")
+    ttk.Label(usb,text="Plaintext evidence: use an access-controlled / encrypted local case folder.",
+              foreground="#7d5a00").pack(anchor="w")
     usbrow2=ttk.Frame(usb);usbrow2.pack(fill="x",pady=4)
     ttk.Checkbutton(usbrow2,text="I confirm authorization to transfer this ZIP from this device",variable=usb_approved).pack(side="left")
     usb_pull=ttk.Button(usbrow2,text="Pull & verify ZIP",command=retrieve_usb);usb_pull.pack(side="right")
