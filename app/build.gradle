@@ -16,3 +16,8 @@ android {
     buildTypes { release { minifyEnabled false } }
 }
 
+
+// Print the exact Android API calls deprecated by the compile SDK; do not suppress warnings.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs += ['-Xlint:deprecation']
+}

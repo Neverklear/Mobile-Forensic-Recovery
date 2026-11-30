@@ -11,7 +11,7 @@ $signer = Join-Path $sdk 'build-tools/36.0.0/apksigner.bat'
 if (-not (Test-Path $signer)) { throw 'Install SDK Build Tools 36.0.0.' }
 & gradle --version
 if ($LASTEXITCODE -ne 0) { throw 'Gradle version check failed.' }
-& gradle --no-daemon :app:assembleDebug :app:lintDebug
+& gradle --no-daemon --warning-mode all :app:assembleDebug :app:lintDebug
 if ($LASTEXITCODE -ne 0) { throw 'Android build or lint failed.' }
 $apk = Join-Path (Get-Location) 'app/build/outputs/apk/debug/app-debug.apk'
 if (-not (Test-Path $apk)) { throw 'Expected debug APK not found.' }
