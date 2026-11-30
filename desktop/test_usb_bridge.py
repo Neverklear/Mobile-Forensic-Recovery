@@ -52,6 +52,49 @@ class DirectBridgeTests(unittest.TestCase):
                 catalog("123",{"days":7,"sms":True,"mms":True},
                          adb="adb",runner=self.fake(response))
 
+    def test_repeated_phone_thread_rows_are_reconciled_without_changing_source(self):
+        duplicated={"schema":"neverklear.usb_catalog.v1","conversations":[
+            {"thread_id":"42","sms_count":3,"mms_count":1,
+             "last_utc":"2026-11-30T12:00:00Z","preview":"Synthetic preview",
+             "participants":[{"address":"+15550001111","name":"A"}]},
+            {"thread_id":"42","sms_count":3,"mms_count":1,
+             "last_utc":"2026-11-30T12:00:00Z","preview":"Synthetic preview",
+             "participants":[{"address":"+15550002222","name":"B"}]},
+            {"thread_id":"57","sms_count":0,"mms_count":2,
+             "last_utc":"2026-11-30T12:05:00Z","preview":"Second thread",
+             "participants":[]}]}
+        raw=json.dumps(duplicated).encode()
+        digest=hashlib.sha256(raw).hexdigest()
+        response={"state":"ready","filename":"catalog-123.json",
+                  "sha256":digest,"threads":3}
+        parsed,verified,original=catalog("123",{"days":7,"sms":True,"mms":True},
+            adb="adb",runner=self.fake(response),reader=lambda serial,name:raw)
+        self.assertEqual(original,raw)
+        self.assertEqual(verified,digest)
+        self.assertEqual(len(parsed["conversations"]),2)
+        self.assertEqual(parsed["conversations"][0]["thread_id"],"42")
+        self.assertEqual(parsed["conversations"][0]["sms_count"],3)
+        self.assertEqual(len(parsed["conversations"][0]["participants"]),2)
+        self.assertEqual(parsed["catalog_normalization"]["duplicate_source_thread_rows"],1)
+
+    def test_duplicate_preview_count_does_not_inflate_message_counts(self):
+        from usb_bridge import check_catalog
+        data={"schema":"neverklear.usb_catalog.v1","conversations":[
+            {"thread_id":"5","sms_count":2,"mms_count":1,
+             "last_utc":"2026-11-30T12:00:00Z","preview":"One",
+             "participants":[{"address":"+15550001111","name":"First"}]},
+            {"thread_id":"5","sms_count":5,"mms_count":1,
+             "last_utc":"2026-11-30T12:10:00Z","preview":"Two",
+             "participants":[{"address":"+15550001111","name":"Second"}]}]}
+        check_catalog(data)
+        self.assertEqual(data["conversations"][0]["sms_count"],5)
+        self.assertEqual(data["conversations"][0]["preview"],"Two")
+        self.assertIsNone(data["conversations"][0]["participants"][0]["name"])
+        stats=data["catalog_normalization"]
+        self.assertEqual(stats["inconsistent_preview_counts"],1)
+        self.assertEqual(stats["conflicting_contact_name_labels"],1)
+        self.assertEqual(stats["inconsistent_preview_data"],1)
+
     def test_trust_denial(self):
         with self.assertRaisesRegex(RuntimeError,"USB trust"):
             call("123","ping",adb="adb",

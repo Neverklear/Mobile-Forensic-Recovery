@@ -70,24 +70,96 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
         result.update(start_ms=start_ms,end_ms=end_ms)
     return result
 def check_catalog(data):
+    """Validate and reconcile provider-duplicated thread metadata for the UI.
+
+    Exact original catalog bytes and their SHA-256 remain unchanged. Duplicate
+    rows do NOT represent additional messages and their counts must not be
+    added together. This is a display index, not a modification to evidence.
+    """
     if not isinstance(data,dict) or data.get("schema")!="neverklear.usb_catalog.v1":
         raise ValueError("Invalid phone catalog format")
     rows=data.get("conversations")
     if not isinstance(rows,list) or len(rows)>1000:
         raise ValueError("Invalid catalog rows")
-    ids=set()
+    unique={}
+    duplicate_rows=0
+    inconsistent_counts=0
+    inconsistent_previews=0
+    conflicting_names=0
+    dropped_participants=0
     for row in rows:
-        if not isinstance(row,dict) or not isinstance(row.get("thread_id"),str) or not re.fullmatch(r"[1-9][0-9]{0,17}",row["thread_id"]):
+        if (not isinstance(row,dict) or
+                not isinstance(row.get("thread_id"),str) or
+                not re.fullmatch(r"[1-9][0-9]{0,17}",row["thread_id"])):
             raise ValueError("Invalid catalog thread")
-        if row["thread_id"] in ids:raise ValueError("Duplicate thread")
-        ids.add(row["thread_id"])
-        participants=row.get("participants")
-        if not isinstance(participants,list) or len(participants)>32:
+        for field in ("sms_count","mms_count"):
+            value=row.get(field)
+            if type(value) is not int or not 0<=value<=300000:
+                raise ValueError("Invalid "+field+" in phone catalog")
+        stamp=row.get("last_utc")
+        if not isinstance(stamp,str) or len(stamp)>64:
+            raise ValueError("Invalid phone catalog timestamp")
+        snippet=row.get("preview")
+        if not isinstance(snippet,str) or len(snippet)>2048:
+            raise ValueError("Invalid phone catalog preview")
+        people=row.get("participants")
+        if not isinstance(people,list) or len(people)>32:
             raise ValueError("Invalid catalog contacts")
-        for person in participants:
-            if not isinstance(person,dict) or not isinstance(person.get("address"),str):
-                raise ValueError("Invalid participant")
-    return rows
+        normalized_people=[]
+        for person in people:
+            if not isinstance(person,dict):
+                raise ValueError("Invalid catalog participant")
+            address=person.get("address")
+            name=person.get("name")
+            if (not isinstance(address,str) or not 1<=len(address)<=256 or
+                    "\x00" in address):
+                raise ValueError("Invalid catalog participant number")
+            if (name is not None and
+                    (not isinstance(name,str) or len(name)>200 or "\x00" in name)):
+                raise ValueError("Invalid contact name")
+            normalized_people.append({"address":address,"name":name})
+        thread_id=row["thread_id"]
+        if thread_id not in unique:
+            unique[thread_id]={**row,"participants":normalized_people}
+            continue
+        duplicate_rows+=1
+        kept=unique[thread_id]
+        for field in ("sms_count","mms_count"):
+            if kept[field]!=row[field]:
+                inconsistent_counts+=1
+                # A preview count is advisory. Do NOT sum duplicate source rows.
+                kept[field]=max(kept[field],row[field])
+        if kept["last_utc"]!=stamp or kept["preview"]!=snippet:
+            inconsistent_previews+=1
+        if stamp>kept["last_utc"]:
+            kept["last_utc"]=stamp
+            kept["preview"]=snippet
+        existing={p["address"]:p for p in kept["participants"]}
+        for person in normalized_people:
+            address=person["address"]
+            if address in existing:
+                old=existing[address]
+                if old["name"] is None:
+                    old["name"]=person["name"]
+                elif person["name"] is not None and old["name"]!=person["name"]:
+                    # Do not assert either conflicting saved contact identity.
+                    old["name"]=None
+                    conflicting_names+=1
+            elif len(kept["participants"])<32:
+                kept["participants"].append(person.copy())
+                existing[address]=kept["participants"][-1]
+            else:
+                dropped_participants+=1
+    data["conversations"]=list(unique.values())
+    data["catalog_normalization"]={
+        "duplicate_source_thread_rows":duplicate_rows,
+        "inconsistent_preview_counts":inconsistent_counts,
+        "inconsistent_preview_data":inconsistent_previews,
+        "conflicting_contact_name_labels":conflicting_names,
+        "extra_participants_omitted_from_preview":dropped_participants,
+        "note":"Display-only reconciliation of repeated Telephony thread IDs; source JSON bytes, SHA-256 and SMS/MMS evidence are unchanged. Counts and names are not independently verified."
+    }
+    return data["conversations"]
 def private_file(serial,filename,destination,adb=None):
     if not CATALOG.fullmatch(filename) and not EVIDENCE.fullmatch(filename):
         raise ValueError("Unsafe private phone filename")

@@ -137,3 +137,7 @@ After updating and installing the debuggable Android companion once, double-clic
 ## Windows USB metadata transfer fix (fileno)
 
 Direct USB catalog transfer uses an OS-backed temporary binary stream, not `io.BytesIO`, because Windows `subprocess.Popen(stdout=...)` needs a real file handle. The temporary catalog is bounded and SHA-256 checked before it is accepted. This fix is desktop-only; an already-installed current debug APK does not need reinstalling for this issue.
+
+## Pixel catalog compatibility: repeated Android thread rows
+
+Some Telephony thread providers return repeated `thread_id` entries. Direct USB catalog transfer now preserves the exact original phone JSON and SHA-256 while consolidating duplicate IDs **only for the desktop conversation selector**. Message counts are never summed between repeated IDs. Different participant phone-number references are retained, conflicting contact names are displayed as unresolved, and any preview/count discrepancies are reported. This is a desktop-only improvement; it does not alter source messages, acquisition ZIPs, or the installed Android APK.

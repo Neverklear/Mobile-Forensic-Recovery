@@ -387,7 +387,14 @@ def main():
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
                 selected.clear();display_rows()
-                status.set(f"{len(loaded_catalog['conversations'])} conversations available for the selected scope. Contact labels are unverified; RCS-only threads may be absent.")
+                reconciliation=loaded_catalog.get("catalog_normalization",{})
+                duplicates=reconciliation.get("duplicate_source_thread_rows",0)
+                warning=(f" Reconciled {duplicates} repeated provider row(s); original catalog SHA-256 retained."
+                         if duplicates else "")
+                if reconciliation.get("inconsistent_preview_counts"):
+                    warning+=" Provider preview counts disagreed; verify actual exported records."
+                status.set(f"{len(loaded_catalog['conversations'])} unique conversations in selected scope."
+                           +warning+" Contact labels unverified; RCS-only threads may be absent.")
             elif kind=="job":current_job=value
             elif kind=="progress":
                 phase,sms_count,mms_count,parts=value
