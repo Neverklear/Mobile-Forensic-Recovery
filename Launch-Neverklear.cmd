@@ -7,7 +7,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-python -c "import reportlab, playwright" >nul 2>nul
+python -c "import reportlab" >nul 2>nul
 if errorlevel 1 (
     echo Installing the one-time PDF reporting dependency...
     python -m pip install --disable-pip-version-check -r "desktop\requirements.txt"

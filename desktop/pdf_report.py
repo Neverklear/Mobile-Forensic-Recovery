@@ -56,7 +56,8 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
                 if web else "Derived from externally supplied interchange JSON. The claimed "
                 "chat protocol, identities and completeness are NOT independently verified."
                 if external else
-                "Derived from a verified Android SMS/MMS logical export. Original source remains unchanged. "
+                "Derived from a verified Android Telephony-provider export (SMS/MMS and potentially "
+                "accessible restricted RCS-like records). Original source remains unchanged. "
                 "This is not proof of complete conversation history, identity, or court admissibility.")
     story=[Paragraph(title,styles["NKTitle"]),Paragraph(disclaimer,styles["NKBody"])]
     def para(text,style="NKBody"):
@@ -79,7 +80,8 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
         "Report generated UTC: "+datetime.now(timezone.utc).isoformat(),
         "Saved contact names are convenience labels; not independently verified identities.",
         ("External source protocol claims are not independently attested." if external else
-         "RCS-only messages are not recovered by Android's public SMS/MMS provider.")
+         "Some Google Messages RCS records may be accessible through the MMS provider with Android 17 "
+         "restricted-message authorization; protocol per record and completeness are not verified.")
     ):story.append(para(text,"NKMeta"))
     labels=labels_from_manifest(manifest)
     if extra_labels:labels.update(extra_labels)

@@ -17,7 +17,7 @@ from conversation_ui import (labels_from_manifest,summarize_threads,preview,mome
 from viewer import verify
 from pdf_report import export_pdf
 from rcs_import import import_rcs
-from web_rcs import WebRcsSession
+import restricted_rcs
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -49,13 +49,13 @@ def main():
     acquired=[]
     current_job=None
     working=False
-    web_session=None
-    web_case_id=None
+    prompted_restricted_serials=set()
+    restricted_probe_cache={}
+    rcs_status=tk.StringVar(value="RCS provider access: not checked")
     rowids={}
     ttk.Label(window,text="NEVERKLEAR  /  MOBILE ACQUISITION",
               font=("TkDefaultFont",17,"bold")).pack(anchor="w",padx=16,pady=(14,3))
-    ttk.Label(window,text="USB-connected companion • SMS/MMS providers only • "
-              "RCS-only conversation history is not included",
+    ttk.Label(window,text="USB companion • Android Telephony SMS/MMS + accessible RCS-like records • Source coverage varies",
               foreground="#555555").pack(anchor="w",padx=16,pady=(0,8))
     connection=ttk.LabelFrame(window,text="1  ·  Connected phone and case",padding=8)
     connection.pack(fill="x",padx=16,pady=4)
@@ -65,6 +65,8 @@ def main():
     device.pack(side="left",padx=8)
     ttk.Button(upper,text="Detect / refresh",command=lambda:detect()).pack(side="left",padx=3)
     ttk.Button(upper,text="Open phone permissions",command=lambda:open_phone()).pack(side="left",padx=3)
+    ttk.Button(upper,text="RCS access",command=lambda:manage_rcs()).pack(side="left",padx=3)
+    ttk.Label(upper,textvariable=rcs_status).pack(side="left",padx=6)
     ttk.Label(upper,text="Case / ticket ID").pack(side="left",padx=(24,3))
     ttk.Entry(upper,textvariable=case,width=22).pack(side="left",padx=4)
     scope=ttk.LabelFrame(window,text="2  ·  Date range and message types",padding=8)
@@ -97,7 +99,7 @@ def main():
     table=ttk.Treeview(tablewrap,columns=columns,show="headings",selectmode="browse")
     for col,label,width in [
         ("check","Select",64),("contacts","Contacts / conversation",270),
-        ("sms","SMS",60),("mms","MMS",60),("latest","Latest message UTC",170),
+        ("sms","SMS",60),("mms","MMS/RCS*",80),("latest","Latest message UTC",170),
         ("preview","Latest available preview",330)]:
         table.heading(col,text=label)
         table.column(col,width=width,stretch=col in ("contacts","preview"),
@@ -166,11 +168,6 @@ def main():
     ttk.Button(buttons,text="Open prior verified ZIP",command=lambda:open_prior()).pack(side="right",padx=7)
     ttk.Button(buttons,text="Import authorized RCS JSON",command=lambda:open_rcs()).pack(side="right",padx=7)
     ttk.Button(buttons,text="Open case folder",command=lambda:open_folder()).pack(side="right",padx=7)
-    webrow=ttk.Frame(acquisition);webrow.pack(fill="x",pady=4)
-    ttk.Label(webrow,text="Missing RCS chats? Use paired Google Messages web (transport unverified)").pack(side="left")
-    ttk.Button(webrow,text="Open paired browser",command=lambda:open_messages_web()).pack(side="left",padx=6)
-    ttk.Button(webrow,text="Capture opened chat",command=lambda:capture_messages_web()).pack(side="left",padx=4)
-    ttk.Button(webrow,text="Close browser",command=lambda:close_messages_web()).pack(side="left")
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -249,6 +246,36 @@ def main():
             exclusive=int(datetime.combine(ending+timedelta(days=1),datetime.min.time()).astimezone().timestamp()*1000)
             return {"days":0,"start_ms":start,"end_ms":exclusive}
         return {"days":DAYS[days.get()]}
+    def offer_restricted_access(serial_id,initial):
+        """Runs on Tk thread; grants restricted access only after explicit approval."""
+        if serial_id in prompted_restricted_serials:return False
+        prompted_restricted_serials.add(serial_id)
+        if not initial.get("supported") or initial.get("explicitly_allowed"):
+            return False
+        return messagebox.askyesno(
+            "Android 17 — include restricted RCS records?",
+            "Android may hide end-to-end encrypted RCS messages from ordinary SMS/MMS "
+            "queries. Permit Neverklear to read restricted TelephonyProvider messages "
+            "using your already-authorized USB debugging connection?\n\n"
+            "This is a reversible Android permission change for the Neverklear app; "
+            "Google Messages stays the default messaging app and no messages are modified. "
+            "Select No to continue with currently accessible messages. "
+            "You can later revoke access through RCS access.",
+            parent=window,default="no")
+    def manage_rcs():
+        try:phone=serial_required()
+        except Exception as exc:
+            messagebox.showerror("Phone required",str(exc));return
+        status.set("Checking restricted RCS access on the connected Android phone...")
+        def work():emit("rcs_manage_probe",(phone,restricted_rcs.probe(phone)))
+        background(work)
+    def set_restricted_permission(phone,allow,before):
+        status.set("Updating Android restricted-message read access..." if allow
+                   else "Restoring Android default message-access policy...")
+        def work():
+            after=restricted_rcs.set_access(phone,allow)
+            emit("rcs_access_changed",(phone,allow,before,after))
+        background(work)
     def load_catalog():
         nonlocal loaded_scope
         try:
@@ -266,11 +293,24 @@ def main():
         status.set("Reading selected-date SMS/MMS catalog and saved contact references directly from the phone...")
         def work():
             usb_bridge.call(value,"ping")
+            state=restricted_rcs.probe(value)
+            emit("rcs_probe",(value,state))
+            if (state["supported"] and not state["explicitly_allowed"] and
+                    value not in prompted_restricted_serials):
+                decision={"approve":False}
+                responded=threading.Event()
+                emit("rcs_initial_choice",(value,state,decision,responded))
+                if not responded.wait(120):
+                    emit("status","RCS permission decision timed out; continuing with existing provider access.")
+                elif decision["approve"]:
+                    before=state
+                    state=restricted_rcs.set_access(value,True)
+                    emit("rcs_access_changed",(value,True,before,state))
             result,digest,raw=usb_bridge.catalog(value,opts)
             dest=destination_folder/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
-            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled)))
+            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled),state,value))
         background(work)
     def acquire():
         try:
@@ -294,6 +334,7 @@ def main():
             messagebox.showerror("Cannot acquire",str(exc));return
         status.set("Requesting selected messages from the phone. The phone never writes an MTP catalog/request file.")
         def work():
+            permission_state=restricted_rcs.probe(value)
             job=usb_bridge.acquire(value,config)
             emit("job",job)
             deadline=time.monotonic()+3600
@@ -308,7 +349,8 @@ def main():
                 if state=="error":raise RuntimeError("Phone export failed: "+str(result.get("message","unknown error")))
                 emit("status","Reading SHA-256-verified private ZIP from phone directly over USB...")
                 out=usb_bridge.receive(value,result["filename"],result["sha256"],
-                                       destination_folder,verify)
+                                       destination_folder,verify,
+                                       permission_context=permission_state)
                 emit("acquired",out)
                 return
             raise TimeoutError("Phone acquisition exceeded one hour; inspect phone and use Cancel if needed.")
@@ -340,53 +382,9 @@ def main():
             status.set(f"Imported {len(rows)} external Google Messages / chat records from {path}. "
                        f"Input JSON SHA-256: {digest}. Source authenticity and RCS classification NOT verified.")
         else:
-            status.set(f"Verified {len(rows)} accessible SMS/MMS records. Evidence ZIP: {path}. "
-                       f"SHA-256: {digest}. Review, then export PDF.")
-    def open_messages_web():
-        nonlocal web_session,web_case_id
-        if web_session is not None:
-            status.set("Browser already opened for case "+str(web_case_id))
-            return
-        try:
-            selected_case=case.get().strip()
-            folder()
-            web_session=WebRcsSession(lambda kind,value:emit(kind,value),selected_case)
-            web_case_id=selected_case
-            status.set("Opening case-specific Google Messages web profile. Pair once if prompted, then open your authorized chat.")
-        except Exception as exc:
-            web_session=None;web_case_id=None
-            messagebox.showerror("Messages web",str(exc))
-    def capture_messages_web():
-        if not authorization.get():
-            messagebox.showerror("Authorization required","Confirm authorization for the selected chat.")
-            return
-        if web_session is None:
-            messagebox.showerror("Browser required","Open paired browser first.")
-            return
-        if case.get().strip()!=web_case_id:
-            messagebox.showerror("Case changed","Close the existing browser before changing the case.")
-            return
-        try:
-            selected_range=range_scope()
-            start=selected_range.get("start_ms")
-            if start is None and selected_range["days"]>0:
-                start=int(datetime.now(timezone.utc).timestamp()*1000)-selected_range["days"]*86400000
-            opts={"since_ms":start,"until_ms":selected_range.get("end_ms"),"max_clicks":80}
-            destination=folder()
-            if not messagebox.askyesno("Web capture limitations",
-                  "Capture the opened Google Messages web chat with bounded older-message loading? "
-                  "This does not establish which messages are RCS vs SMS/MMS, source authenticity, "
-                  "historical completeness, or media attachment bytes."):
-                return
-            web_session.capture(opts,destination)
-            status.set("Capturing the opened Google Messages web conversation within selected dates...")
-        except Exception as exc:
-            messagebox.showerror("Web capture",str(exc))
-    def close_messages_web():
-        nonlocal web_session,web_case_id
-        if web_session is not None:web_session.close()
-        web_session=None;web_case_id=None
-        status.set("Browser closing; the per-case Google pairing profile remains locally saved.")
+            status.set(f"Verified {len(rows)} accessible Android message-provider records. "
+                       f"Evidence ZIP: {path}. SHA-256: {digest}. "
+                       "MMS/RCS classification and source completeness must be verified independently.")
     def open_folder():
         try:
             path=folder()
@@ -438,9 +436,48 @@ def main():
                 device.configure(values=value)
                 if len(value)==1:serial.set(value[0])
                 status.set(f"{len(value)} authorized device(s) detected. Select phone, date range and SMS/MMS, then Load conversations.")
+            elif kind=="rcs_probe":
+                phone,state=value
+                restricted_probe_cache[phone]=state
+                rcs_status.set("RCS provider access: "+
+                    ("enabled" if state["explicitly_allowed"] else
+                     "OS default" if state["supported"] else "unsupported"))
+            elif kind=="rcs_initial_choice":
+                phone,state,decision,responded=value
+                try:decision["approve"]=offer_restricted_access(phone,state)
+                finally:responded.set()
+            elif kind=="rcs_manage_probe":
+                phone,state=value
+                restricted_probe_cache[phone]=state
+                enabled=state.get("explicitly_allowed",False)
+                if not state.get("supported"):
+                    rcs_status.set("RCS provider access: unavailable")
+                    messagebox.showinfo("Unsupported Android build",
+                       "This device does not expose the Android 17 restricted-message AppOp.")
+                elif enabled:
+                    if messagebox.askyesno("Revoke RCS read access?",
+                       "Restore Android's default restricted-message access policy "
+                       "for Neverklear? This does not delete acquired evidence or "
+                       "change the default SMS app.",default="no",parent=window):
+                        set_restricted_permission(phone,False,state)
+                elif messagebox.askyesno("Allow restricted RCS read access?",
+                    "Permit Neverklear to read restricted message-provider records "
+                    "on this authorized device? This does not change Google Messages "
+                    "or send messages. The change is reversible.",default="no",parent=window):
+                    prompted_restricted_serials.add(phone)
+                    set_restricted_permission(phone,True,state)
+            elif kind=="rcs_access_changed":
+                phone,allowed,before,after=value
+                restricted_probe_cache[phone]=after
+                rcs_status.set("RCS provider access: "+
+                    ("enabled" if after["explicitly_allowed"] else "OS default"))
+                status.set("Android restricted-message AppOp "+
+                    ("enabled" if allowed else "restored to OS default")+
+                    ". Reload conversations to refresh provider visibility.")
             elif kind=="catalog":
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
+                restricted_probe_cache[value[4]]=value[3]
                 selected.clear();display_rows()
                 reconciliation=loaded_catalog.get("catalog_normalization",{})
                 duplicates=reconciliation.get("duplicate_source_thread_rows",0)
@@ -448,29 +485,17 @@ def main():
                          if duplicates else "")
                 if reconciliation.get("inconsistent_preview_counts"):
                     warning+=" Provider preview counts disagreed; verify actual exported records."
+                rcs_access="enabled" if value[3].get("explicitly_allowed") else "not enabled"
+                rcs_status.set("RCS provider access: "+rcs_access)
                 status.set(f"{len(loaded_catalog['conversations'])} unique conversations in selected scope."
-                           +warning+" Contact labels unverified; RCS-only threads may be absent.")
+                           +warning+f" Restricted-message access {rcs_access}. "
+                           "SMS/MMS and accessible RCS-like rows may appear; individual transport and completeness unverified.")
             elif kind=="job":current_job=value
             elif kind=="progress":
                 phase,sms_count,mms_count,parts=value
                 status.set(f"{phase}  |  SMS {sms_count} · MMS {mms_count} · Parts {parts} (working on phone)")
             elif kind=="status":status.set(value)
             elif kind=="acquired":present(*value)
-            elif kind=="web_ready":
-                status.set("Paired browser opened. Pair with Google Messages if needed, open the chat, then click Capture opened chat.")
-            elif kind=="web_status":status.set(str(value))
-            elif kind=="web_captured":
-                path,metadata,rows,digest,coverage=value
-                present(path,metadata,rows,digest)
-                status.set(f"Captured {len(rows)} dated Google Messages web records; "
-                           f"paging: {coverage.get('stop_reason')}; "
-                           f"undated: {coverage.get('undated_count')}; source SHA-256: {digest}. "
-                           "Transport and completeness UNVERIFIED.")
-            elif kind=="web_error":
-                status.set("Web capture failed: "+str(value))
-                messagebox.showerror("Messages web",str(value))
-            elif kind=="web_closed":
-                status.set("Paired browser session closed; case-local profile persists.")
             elif kind=="pdf":
                 path,digest=value
                 status.set("Derived PDF saved locally: "+str(path)+"  |  SHA-256 "+digest)

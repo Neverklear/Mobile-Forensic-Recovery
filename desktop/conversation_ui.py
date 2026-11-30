@@ -55,7 +55,7 @@ def protocol(record):
     if record.get("source_protocol")=="google_messages_web_unknown_transport":
         return "Messages web (RCS/SMS/MMS unknown)"
     if record.get("source")=="rcs_external_import":return "External chat (protocol unverified)"
-    return "SMS" if record.get("_entry","").startswith("sms/") else "MMS"
+    return "SMS" if record.get("_entry","").startswith("sms/") else "MMS/RCS provider"
 
 def outgoing(record):
     if record.get("source")=="rcs_external_import":
