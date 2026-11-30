@@ -46,6 +46,7 @@ def main():
     events=queue.Queue()
     loaded_catalog={}
     selected=set()
+    acquire_mode=tk.StringVar(value="all")
     archive=None
     source_hash=None
     manifest={}
@@ -90,8 +91,17 @@ def main():
     ttk.Label(exact,text="Through (YYYY-MM-DD)").pack(side="left")
     ttk.Entry(exact,textvariable=through_date,width=13).pack(side="left",padx=6)
     ttk.Label(exact,text="Leave both blank to use the preset; inclusive dates use this PC's time zone.").pack(side="left",padx=12)
-    browser=ttk.LabelFrame(window,text="3  ·  Choose conversations to acquire",padding=8)
+    browser=ttk.LabelFrame(window,text="3  ·  Choose acquisition scope",padding=8)
     browser.pack(fill="both",expand=True,padx=16,pady=5)
+    modes=ttk.Frame(browser);modes.pack(fill="x",pady=(0,8))
+    ttk.Label(modes,text="Acquire").pack(side="left",padx=(0,12))
+    for caption,value in [
+        ("All conversations in date range","all"),
+        ("Only a specific contact","contact"),
+        ("Manual conversation selection","manual"),
+    ]:
+        ttk.Radiobutton(modes,text=caption,variable=acquire_mode,
+                        value=value,command=lambda:on_mode_change()).pack(side="left",padx=10)
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
     ttk.Label(searchline,text="Search contacts, phone numbers or previews").pack(side="left")
     ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
@@ -131,14 +141,20 @@ def main():
             summary=label(row)
             preview_text=str(row.get("preview") or "")
             if term and term not in (tid+" "+summary+" "+preview_text).casefold():continue
-            values=("☑" if tid in selected else "☐",summary,
+            values=("ALL" if acquire_mode.get()=="all" else
+                    "☑" if tid in selected else "☐",summary,
                     row.get("sms_count",0),row.get("mms_count",0),
                     str(row.get("last_utc",""))[:19],preview_text[:140])
             table.insert("","end",iid=tid,values=values)
             rowids[tid]=row
-        count.set(f"{len(selected)} selected • {len(loaded_catalog.get('conversations',[]))} available")
+        available=len(loaded_catalog.get("conversations",[]))
+        if acquire_mode.get()=="all":
+            count.set(f"ALL {available} available conversation(s)")
+        else:
+            count.set(f"{len(selected)} selected • {available} available")
     search.trace_add("write",display_rows)
     def toggle(_=None):
+        if acquire_mode.get()!="manual":return
         iid=table.focus()
         if not iid:return
         if iid in selected:selected.remove(iid)
@@ -152,6 +168,7 @@ def main():
     table.bind("<Double-1>",toggle)
     table.bind("<Return>",toggle)
     def choose_by_contact():
+        if acquire_mode.get()!="contact":return
         index=contact_index(loaded_catalog)
         if not index:
             messagebox.showinfo("No matched contacts",
@@ -166,8 +183,9 @@ def main():
         dialog.grab_set()
         ttk.Label(dialog,text="Choose saved contacts or numbers from the loaded conversation catalog.",
                   font=("TkDefaultFont",11,"bold")).pack(anchor="w",padx=12,pady=(12,4))
-        ttk.Label(dialog,text="Names are device-provided labels, not verified identities. "
-                  "Same-name/different-number entries are kept separate.",
+        ttk.Label(dialog,text="Names are unverified device labels; each number stays separate. "
+                  "Selecting a contact exports matching full conversation threads, "
+                  "which may also include other participants.",
                   wraplength=730).pack(anchor="w",padx=12)
         term=tk.StringVar()
         search_row=ttk.Frame(dialog);search_row.pack(fill="x",padx=12,pady=8)
@@ -198,9 +216,8 @@ def main():
             shown=[locations[id(row)] for row in visible]
             choices.delete(0,"end")
             for position,row in zip(shown,visible):
-                suffix=" · GROUP" if row["group_threads"] else ""
                 choices.insert("end",f'{row["name"]}  |  {row["address"]}  '
-                              f'|  {len(row["threads"])} thread(s){suffix}')
+                              f'|  {len(row["threads"])} thread(s)')
                 if position in checked:
                     choices.selection_set(choices.size()-1)
         term.trace_add("write",refresh)
@@ -208,19 +225,14 @@ def main():
         def apply():
             remember()
             try:
-                ids,group_ids=selected_contact_threads(index,sorted(checked))
+                ids,_=selected_contact_threads(index,sorted(checked))
                 if not ids:
                     raise ValueError("No matching conversations")
             except ValueError as exc:
                 messagebox.showerror("Contact selection",str(exc),parent=dialog)
                 return
-            if group_ids and not messagebox.askyesno(
-                "Group conversation scope",
-                f"{len(group_ids)} matched conversation(s) include multiple participants. "
-                "Selecting a group thread collects the entire thread, including messages "
-                "from other participants. Include these group conversations?",
-                default="no",parent=dialog):
-                return
+            # The phone's own number may appear as an MMS participant. A
+            # multi-address catalog row alone does not prove a group chat.
             # Replace any prior selection; a contact-scoped export must not
             # silently include threads selected during another investigation.
             selected.clear()
@@ -236,8 +248,11 @@ def main():
         ttk.Button(bottom_row,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
         ttk.Label(bottom_row,text="Ctrl/Shift-click to choose multiple entries.").pack(side="left")
     actions=ttk.Frame(browser);actions.pack(fill="x")
-    ttk.Label(actions,text="Double-click a conversation to select or deselect.").pack(side="left")
-    ttk.Button(actions,text="Select by contact…",command=choose_by_contact).pack(side="left",padx=12)
+    instruction=tk.StringVar(value="All accessible conversations in the chosen date range will be acquired.")
+    ttk.Label(actions,textvariable=instruction).pack(side="left")
+    contact_button=ttk.Button(actions,text="Choose contact(s)…",command=choose_by_contact,
+                              state="disabled")
+    contact_button.pack(side="left",padx=12)
     def clear_selection():
         selected.clear()
         authorization.set(False)
@@ -248,15 +263,35 @@ def main():
         selected.update(table.get_children()[:50])
         authorization.set(False)
         display_rows()
-    ttk.Button(actions,text="Clear selection",command=clear_selection).pack(side="right")
-    ttk.Button(actions,text="Select first 50 visible",
-               command=select_visible).pack(side="right",padx=8)
+    clear_button=ttk.Button(actions,text="Clear selection",command=clear_selection,state="disabled")
+    clear_button.pack(side="right")
+    visible_button=ttk.Button(actions,text="Select first 50 visible",
+                              command=select_visible,state="disabled")
+    visible_button.pack(side="right",padx=8)
+    def on_mode_change():
+        # Never carry an old contact/manual selection into a different scope.
+        selected.clear()
+        authorization.set(False)
+        kind=acquire_mode.get()
+        contact_button.configure(state="normal" if kind=="contact" else "disabled")
+        clear_button.configure(state="normal" if kind=="manual" else "disabled")
+        visible_button.configure(state="normal" if kind=="manual" else "disabled")
+        if kind=="all":
+            instruction.set("All accessible conversations in the chosen date range will be acquired.")
+            start_button.configure(text="Acquire all conversations")
+        elif kind=="contact":
+            instruction.set("Choose one or more contacts; only their matching threads will be acquired.")
+            start_button.configure(text="Acquire contact conversations")
+        else:
+            instruction.set("Double-click individual conversations to select them (up to 50).")
+            start_button.configure(text="Acquire selected")
+        display_rows()
     acquisition=ttk.LabelFrame(window,text="4  ·  Acquire, verify, and export",padding=8)
     acquisition.pack(fill="both",expand=True,padx=16,pady=5)
     buttons=ttk.Frame(acquisition);buttons.pack(fill="x")
-    ttk.Checkbutton(buttons,text="I confirm authorization for these selected conversations",
+    ttk.Checkbutton(buttons,text="I confirm authorization for this acquisition scope",
                     variable=authorization).pack(side="left")
-    start_button=ttk.Button(buttons,text="Acquire selected",command=lambda:acquire())
+    start_button=ttk.Button(buttons,text="Acquire all conversations",command=lambda:acquire())
     start_button.pack(side="right",padx=3)
     ttk.Button(buttons,text="Cancel acquisition",command=lambda:cancel()).pack(side="right",padx=3)
     pdf_button=ttk.Button(buttons,text="Export verified conversations to PDF",
