@@ -146,7 +146,7 @@ public final class UsbControlProvider extends ContentProvider {
                 entry.addresses.size()>=MAX_PREVIEW_PARTICIPANTS)return;
         entry.addressLookups++;
         try(Cursor cursor=context().getContentResolver().query(
-                Telephony.Mms.Addr.getAddrUriForMessage(messageId),
+                Uri.parse("content://mms/"+messageId+"/addr"),
                 new String[]{"address","type"},null,null,null)) {
             if(cursor==null) {
                 entry.lookupFailures++;
