@@ -18,7 +18,6 @@ from viewer import verify
 from pdf_report import export_pdf
 from rcs_import import import_rcs
 import restricted_rcs
-from contact_selection import contact_index,matching_contacts,selected_contact_threads
 from acquisition_modes import acquisition_plan
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
@@ -38,6 +37,8 @@ def main():
     loaded_scope=None
     loaded_serial=None
     loaded_case=None
+    loaded_contact_id=None
+    loaded_contact_name=None
     sms=tk.BooleanVar(value=True)
     mms=tk.BooleanVar(value=True)
     media=tk.BooleanVar(value=False)
@@ -83,9 +84,14 @@ def main():
     ttk.Checkbutton(line,text="MMS",variable=mms).pack(side="left",padx=11)
     ttk.Checkbutton(line,text="Include MMS photos/videos (can be several GB)",
                    variable=media).pack(side="left",padx=11)
-    load_button=ttk.Button(line,text="Load conversations and contacts",
+    # Two independent acquisition entry points; do NOT load a full message
+    # catalog before the operator chooses the single-contact path.
+    load_contact_button=ttk.Button(line,text="Load ONE contact's conversations",
+                                   command=lambda:load_phone_contacts())
+    load_contact_button.pack(side="right",padx=5)
+    load_button=ttk.Button(line,text="Load ALL conversations",
                            command=lambda:load_catalog())
-    load_button.pack(side="right")
+    load_button.pack(side="right",padx=5)
     exact=ttk.Frame(scope);exact.pack(fill="x",pady=(7,0))
     ttk.Label(exact,text="Or exact local dates — From (YYYY-MM-DD)").pack(side="left")
     ttk.Entry(exact,textvariable=from_date,width=13).pack(side="left",padx=(6,12))
@@ -94,15 +100,8 @@ def main():
     ttk.Label(exact,text="Leave both blank to use the preset; inclusive dates use this PC's time zone.").pack(side="left",padx=12)
     browser=ttk.LabelFrame(window,text="3  ·  Choose acquisition scope",padding=8)
     browser.pack(fill="both",expand=True,padx=16,pady=5)
-    modes=ttk.Frame(browser);modes.pack(fill="x",pady=(0,8))
-    ttk.Label(modes,text="Acquire").pack(side="left",padx=(0,12))
-    for caption,value in [
-        ("All conversations in date range","all"),
-        ("Only a specific contact","contact"),
-        ("Manual conversation selection","manual"),
-    ]:
-        ttk.Radiobutton(modes,text=caption,variable=acquire_mode,
-                        value=value,command=lambda:on_mode_change()).pack(side="left",padx=10)
+    source_label=tk.StringVar(value="Choose Load ALL or Load ONE contact above. No conversations loaded yet.")
+    ttk.Label(browser,textvariable=source_label).pack(anchor="w",pady=(0,8))
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
     ttk.Label(searchline,text="Search contacts, phone numbers or previews").pack(side="left")
     ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
@@ -170,7 +169,7 @@ def main():
     table.bind("<Return>",toggle)
     def choose_by_contact():
         if acquire_mode.get()!="contact":return
-        index=contact_index(loaded_catalog)
+        index=[]  # legacy picker replaced by phone contacts-only directory
         if not index:
             messagebox.showinfo("No matched contacts",
                 "No contact-number references were found in the current date-scoped catalog. "
