@@ -17,7 +17,8 @@ class DirectBridgeTests(unittest.TestCase):
     def test_catalog_transfer_needs_no_file_dialog(self):
         raw=json.dumps({"schema":"neverklear.usb_catalog.v1","conversations":[
             {"thread_id":"42","participants":[{"address":"+15550001","name":"Synthetic"}],
-             "sms_count":2,"mms_count":0,"preview":"Hello"}]}).encode()
+             "sms_count":2,"mms_count":0,"preview":"Hello",
+             "last_utc":"2026-11-30T16:35:00Z"}]}).encode()
         sha=hashlib.sha256(raw).hexdigest()
         fake=self.fake({"state":"ready","filename":"catalog-123.json","sha256":sha,"threads":1})
         catalog_obj,check,original=catalog("123",{"days":7,"sms":True,"mms":True},
@@ -27,7 +28,8 @@ class DirectBridgeTests(unittest.TestCase):
     def test_real_catalog_usb_stream_uses_os_backed_handle(self):
         raw=json.dumps({"schema":"neverklear.usb_catalog.v1",
             "conversations":[{"thread_id":"42","participants":[],
-                 "sms_count":1,"mms_count":0,"preview":"Synthetic"}]}).encode()
+                 "sms_count":1,"mms_count":0,"preview":"Synthetic",
+                 "last_utc":"2026-11-30T16:35:00Z"}]}).encode()
         digest=hashlib.sha256(raw).hexdigest()
         response={"state":"ready","filename":"catalog-123.json",
                   "sha256":digest,"threads":1}
