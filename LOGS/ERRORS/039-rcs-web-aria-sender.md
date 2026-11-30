@@ -1,0 +1,2 @@
+# 039 — Web-visible conversation sender/date parsing variation
+Date 2026-11-30. Google Messages web accessibility timestamps may read 'Received from NAME on DATE', not just 'Received on DATE'. Initial experimental browser DOM capture regexp would skip those incoming messages. Extended date and incoming-direction patterns to both forms and retained sender parsing from an explicitly visible accessibility label. The script still exports only actually rendered DOM bubbles with parseable dates; unknown UI forms are skipped and counted. No live paired browser validation yet.

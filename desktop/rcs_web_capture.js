@@ -29,14 +29,14 @@
       const raw=(node.getAttribute("aria-label")||"").trim();
       // Google Messages web has used explicit labels such as
       // "Sent on August 16, 2026 at 4:43 PM".
-      const match=raw.match(/\b(?:sent|received|delivered)\s+on\s+(.+)$/i);
+      const match=raw.match(/\b(?:sent|delivered|received(?:\s+from\s+.+?)?)\s+on\s+(.+)$/i);
       if(!match)continue;
       const candidate=match[1].replace(/\s+at\s+/i," ");
       const milliseconds=Date.parse(candidate);
       if (!Number.isFinite(milliseconds) || milliseconds<0)continue;
       let direction="unknown";
       if(/\bsent\s+on\s+/i.test(raw))direction="outgoing";
-      else if(/\breceived\s+on\s+/i.test(raw))direction="incoming";
+      else if(/\breceived(?:\s+from\s+.+?)?\s+on\s+/i.test(raw))direction="incoming";
       let sender="";
       const from=raw.match(/\breceived\s+from\s+(.+?)\s+on\s+/i);
       if(from) sender=from[1].trim().slice(0,256);
