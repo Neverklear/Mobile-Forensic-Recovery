@@ -249,7 +249,7 @@ def main():
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
     bar=ttk.Frame(root);bar.pack(fill="x",padx=16)
     hashbar=ttk.Frame(root);hashbar.pack(fill="x",padx=16,pady=6)
-    ttk.Label(hashbar,text="External SHA-256 (optional)").pack(side="left")
+    ttk.Label(hashbar,text="Independent source SHA-256 (optional; not needed for USB transfer)").pack(side="left")
     ttk.Entry(hashbar,textvariable=expected).pack(side="left",fill="x",expand=True,padx=8)
     filters=ttk.Frame(root);filters.pack(fill="x",padx=16,pady=6)
     ttk.Label(filters,text="Search message / participant").pack(side="left")
@@ -274,7 +274,7 @@ def main():
             box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
             for rec in visible:
                 box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+annotations(rec,state.get("labels"))+"\n"+body(rec)+"\n\n")
-            status.set(f"Entry hashes verified • {len(selected)} matching / {len(state['records'])} total • Page {page+1}/{pages} • External digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
+            status.set(f"Archive SHA-256: {state['digest']} • ZIP entry hashes verified • {len(selected)} messages / {len(state['records'])} total • Page {page+1}/{pages} • Independent digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
         box.config(state="disabled")
     def apply_filters():
         nonlocal page,applied
@@ -348,8 +348,8 @@ def main():
             return
         remote=remote_zip.get().strip()
         exp=expected.get().strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{64}",exp):
-            messagebox.showerror("Source hash required","Enter the SHA-256 shown on the phone after export.")
+        if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
+            messagebox.showerror("Invalid optional SHA-256","Enter 64 hex characters or leave blank to calculate automatically.")
             return
         dst=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Evidence ZIP","*.zip")])
         if not dst:return
@@ -361,9 +361,9 @@ def main():
         save.config(state="disabled");save_filtered.config(state="disabled")
         label_button.config(state="disabled");clear_button.config(state="disabled")
         opener.config(state="disabled");usb_pull.config(state="disabled")
-        status.set("Pulling the named ZIP and checking source SHA-256...")
+        status.set("Calculating source ZIP hash on phone, then pulling and checking against workstation SHA-256...")
         def worker():
-            try: results.put((*pull_verified(serial,remote,dst,exp,verify),True,dst))
+            try: results.put((*pull_verified(serial,remote,dst,exp or None,verify),bool(exp),dst))
             except Exception as exc: results.put(exc)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)

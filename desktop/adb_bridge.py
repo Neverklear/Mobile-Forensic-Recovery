@@ -8,6 +8,7 @@ from datetime import datetime,timezone
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import uuid
@@ -63,20 +64,55 @@ def validate_remote(remote):
     return remote
 
 
+def device_sha256(serial, remote, adb, runner=subprocess.run):
+    """Read the selected exported ZIP's SHA-256 on the phone via authorized ADB.
+
+    This is a source-side transfer check, NOT a cryptographically attested
+    acquisition receipt or a separate independent chain-of-custody witness.
+    """
+    command = "sha256sum " + shlex.quote(remote)
+    try:
+        proc = runner([adb, "-s", serial, "shell", command],
+                      capture_output=True, text=True, timeout=900, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not calculate source SHA-256 on the phone") from exc
+    lines = proc.stdout.strip().splitlines()
+    if proc.returncode != 0 or len(lines) != 1:
+        raise RuntimeError("Unable to hash the selected phone ZIP; check its path and storage access")
+    result = re.fullmatch(r"([A-Fa-f0-9]{64})\s+(.+)", lines[0])
+    if result is None:
+        raise RuntimeError("Android SHA-256 response was not valid")
+    # Both command and filename are fixed to an explicitly validated Downloads/Documents ZIP.
+    if result.group(2).strip() != remote:
+        raise RuntimeError("Android hashed a different file than the selected ZIP")
+    return result.group(1).lower()
+
+
 def pull_verified(serial, remote, destination, expected_sha256, verify, adb=None, runner=subprocess.run):
-    """Pull one named archive and atomically publish only after hash/schema validation."""
+    """Verify the phone-side and workstation ZIP hashes without manual entry.
+
+    Optional expected_sha256 is independently acquired/entered, if available.
+    """
     if not isinstance(serial, str) or not SERIAL.fullmatch(serial):
         raise ValueError("Invalid device serial")
     remote = validate_remote(remote)
-    if not isinstance(expected_sha256, str) or not DIGEST.fullmatch(expected_sha256):
-        raise ValueError("Enter the SHA-256 displayed by the phone")
-    expected_sha256 = expected_sha256.lower()
+    if expected_sha256 is not None and expected_sha256 != "":
+        if not isinstance(expected_sha256, str) or not DIGEST.fullmatch(expected_sha256):
+            raise ValueError("Independent SHA-256 must contain exactly 64 hex characters")
+        expected_sha256 = expected_sha256.lower()
+    else:
+        expected_sha256 = None
     dest = Path(destination)
-    if dest.exists() or not dest.parent.is_dir() or dest.name in ("", ".", ".."):
-        raise ValueError("Select a new file in an existing local directory")
+    sidecar = Path(str(dest) + ".transfer.json")
+    if (dest.exists() or sidecar.exists() or not dest.parent.is_dir()
+            or dest.name in ("", ".", "..")):
+        raise ValueError("Select a new ZIP and transfer-log filename in an existing local directory")
     adb = adb or adb_executable()
     if serial not in list_devices(adb=adb, runner=runner):
         raise RuntimeError("Selected device not connected, online, or authorized")
+    source_digest = device_sha256(serial, remote, adb, runner)
+    if expected_sha256 is not None and source_digest != expected_sha256:
+        raise ValueError("Phone ZIP SHA-256 differs from independently supplied digest")
     partial = dest.with_name("." + dest.name + ".partial-" + uuid.uuid4().hex)
     try:
         proc = runner([adb, "-s", serial, "pull", remote, str(partial)],
@@ -85,10 +121,10 @@ def pull_verified(serial, remote, destination, expected_sha256, verify, adb=None
         raise RuntimeError(f"ADB interrupted; inspect quarantined partial file: {partial}") from exc
     if proc.returncode != 0 or not partial.is_file():
         raise RuntimeError(f"ADB pull failed; inspect quarantined partial file if present: {partial}")
-    if sha256_file(partial) != expected_sha256:
-        raise ValueError(f"SHA-256 mismatch. Do not use; quarantined transfer: {partial}")
+    if sha256_file(partial) != source_digest:
+        raise ValueError(f"Phone/workstation SHA-256 mismatch. Do not use; quarantined transfer: {partial}")
     try:
-        manifest, records, digest = verify(partial, expected_sha256)
+        manifest, records, digest = verify(partial, source_digest)
     except Exception as exc:
         raise ValueError(f"ZIP validation failed. Quarantined transfer: {partial}") from exc
     try:
@@ -97,7 +133,6 @@ def pull_verified(serial, remote, destination, expected_sha256, verify, adb=None
             raise IOError("Published destination failed SHA-256 verification")
     except Exception as exc:
         raise RuntimeError(f"Atomic publication failed; quarantine the transfer at: {partial}") from exc
-    sidecar=Path(str(dest)+".transfer.json")
     try:
         with open(sidecar,"x",encoding="utf-8") as out:
             json.dump({"tool":"Neverklear authorized ADB handoff",
@@ -105,11 +140,13 @@ def pull_verified(serial, remote, destination, expected_sha256, verify, adb=None
                        "adb_serial":serial,
                        "source_path":remote,
                        "destination_name":dest.name,
-                       "source_sha256":expected_sha256,
+                       "source_sha256":source_digest,
                        "received_sha256":digest,
+                       "phone_adb_sha256_matched":True,
                        "archive_entry_hashes_verified":True,
-                       "external_source_hash_matched":True,
-                       "notes":"Derived workstation transfer log; workstation clock and serial identity were not independently attested."},
+                       "independent_source_sha256":expected_sha256,
+                       "external_source_hash_matched":expected_sha256 is not None,
+                       "notes":"Phone-side and workstation hashes matched over ADB; this is a transfer integrity check, not independent acquisition attestation. Workstation clock and serial identity were not independently attested."},
                       out,indent=2)
             out.flush()
             os.fsync(out.fileno())

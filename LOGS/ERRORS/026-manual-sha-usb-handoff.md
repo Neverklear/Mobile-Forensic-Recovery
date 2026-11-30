@@ -1,0 +1,7 @@
+# 026 — 64-character manual hash required for USB transfer
+
+Operator identified poor usability: a phone-to-PC ADB handoff required typing a full 64-character SHA-256, even though both sides can compute the digest. Local ZIP opening already automatically hashes, but USB pull refused missing external digest.
+
+Correction: desktop bridge executes sha256sum on the explicitly selected Downloads/Documents ZIP over already-authorized ADB, then performs the usual pull, local SHA-256 comparison, full ZIP manifest verification, and atomic/non-overwriting publication. An optional independent manually recorded digest is separately compared when supplied. Do not mislabel hashes retrieved from the phone via the same ADB connection as independent attestation. Transfer JSON records source SHA-256, workstation SHA-256 and independent-digest-presence boolean; viewer displays digest and distinguishes message record count from ZIP entry hashing. Add mocked USB success, mismatch, paths with spaces, provenance sidecar regression tests. No Android build required.
+
+Remaining limitations: ADB sha256sum access is restricted to explicitly validated public ZIP paths. Third-party SAF destinations are still unsupported. The source file may be changed between phone-side hash and pull, which the mismatch guard detects. Device serial and clock are not cryptographically attested. Transfer can verify internal integrity without proving message completeness or legal admissibility.
