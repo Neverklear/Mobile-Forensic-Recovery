@@ -1,7 +1,7 @@
 import base64,hashlib,json,unittest
 from unittest import mock
 from subprocess import CompletedProcess
-from usb_bridge import call,options,catalog
+from usb_bridge import call,options,catalog,receive
 class DirectBridgeTests(unittest.TestCase):
     def fake(self,reply):
         def run(args,**kwargs):
@@ -97,6 +97,30 @@ class DirectBridgeTests(unittest.TestCase):
         self.assertEqual(stats["conflicting_contact_name_labels"],1)
         self.assertEqual(stats["inconsistent_preview_data"],1)
 
+
+    def test_verified_zip_logs_restricted_appop_state(self):
+        import tempfile,hashlib
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            payload=b"synthetic mock ZIP only"
+            digest=hashlib.sha256(payload).hexdigest()
+            def writer(serial,name,stream):stream.write(payload)
+            def verifier(path,expected):
+                self.assertEqual(expected,digest)
+                self.assertEqual(Path(path).read_bytes(),payload)
+                return {"case_reference":"SYNTHETIC"},[],digest
+            path,manifest,rows,confirmed=receive("123",
+                "evidence-12345678-1234-4234-8234-1234567890ab.zip",
+                digest,d,verifier,transfer=writer,
+                permission_context={"api":37,"mode":"allow",
+                                    "explicitly_allowed":True})
+            sidecar=json.loads(Path(str(path)+".transfer.json").read_text())
+            self.assertEqual(
+                sidecar["restricted_message_appop_at_acquisition"]["read_restricted_messages_mode"],
+                "allow")
+            self.assertEqual(sidecar["source_sha256"],digest)
+            self.assertEqual(path.read_bytes(),payload)
+            self.assertEqual(confirmed,digest)
     def test_trust_denial(self):
         with self.assertRaisesRegex(RuntimeError,"USB trust"):
             call("123","ping",adb="adb",

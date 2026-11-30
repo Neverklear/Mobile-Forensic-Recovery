@@ -214,7 +214,8 @@ def progress(serial,job,adb=None,runner=subprocess.run):
     return result
 def cancel(serial,adb=None,runner=subprocess.run):
     return call(serial,"cancel",{},adb,runner)
-def receive(serial,filename,digest,folder,verify,adb=None,transfer=None):
+def receive(serial,filename,digest,folder,verify,adb=None,transfer=None,
+            permission_context=None):
     if not isinstance(filename,str) or not EVIDENCE.fullmatch(filename):
         raise ValueError("Unsafe phone ZIP file")
     if not isinstance(digest,str) or not DIGEST.fullmatch(digest):
@@ -234,11 +235,24 @@ def receive(serial,filename,digest,folder,verify,adb=None,transfer=None):
     manifest,records,result=verify(partial,digest)
     os.link(partial,dest)
     if sha256_file(dest)!=digest:raise ValueError("Published ZIP digest mismatch")
+    # Record the AppOp access state observed immediately before the native
+    # acquisition. The report still does not claim complete RCS history.
+    observed=None
+    if permission_context is not None:
+        if not isinstance(permission_context,dict):
+            raise ValueError("Invalid RCS permission audit state")
+        observed={
+            "android_api":permission_context.get("api"),
+            "read_restricted_messages_mode":permission_context.get("mode"),
+            "explicit_restricted_access":bool(permission_context.get("explicitly_allowed",False)),
+            "note":"Source permission state observed before export; Android MMS-like records may contain RCS. Individual protocol not independently attested."
+        }
     with open(log,"x",encoding="utf-8") as output:
         json.dump({"source":"USB-debug private companion","adb_serial":serial,
                    "phone_filename":filename,"source_sha256":digest,
                    "workstation_sha256":digest,"entry_hashes_verified":True,
                    "utc":datetime.now(timezone.utc).isoformat(),
+                   "restricted_message_appop_at_acquisition":observed,
                    "attestation":"Transfer integrity; no independent source attestation"},output,indent=2)
         output.flush();os.fsync(output.fileno())
     try:partial.unlink()

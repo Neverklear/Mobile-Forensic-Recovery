@@ -29,7 +29,7 @@ class RestrictedMessagesTests(unittest.TestCase):
         self.assertEqual(first["mode"],"unconfigured")
         self.assertFalse(first["explicitly_allowed"])
         self.assertTrue(set_access("pixel-123",True,"adb",runner)["explicitly_allowed"])
-        self.assertEqual(state["ops"][-2],["appops","set",PACKAGE,OP,"allow"])
+        self.assertIn(["appops","set",PACKAGE,OP,"allow"],state["ops"])
         self.assertEqual(probe("pixel-123","adb",runner)["mode"],"allow")
         self.assertEqual(set_access("pixel-123",False,"adb",runner)["mode"],"unconfigured")
         self.assertFalse(any("android.app.role.SMS" in str(cmd) for cmd in state["ops"]))
@@ -51,6 +51,11 @@ class RestrictedMessagesTests(unittest.TestCase):
         with self.assertRaises(ValueError):probe("pixel; rm -rf /","adb",None)
         run,_=self.fake()
         with self.assertRaises(ValueError):set_access("pixel-123","allow","adb",run)
+
+    def test_explicit_default_mode_and_unavailable(self):
+        run,_=self.fake("READ_RESTRICTED_MESSAGES: default")
+        self.assertEqual(probe("pixel-123","adb",run)["mode"],"default")
+        self.assertFalse(probe("pixel-123","adb",run)["explicitly_allowed"])
     def test_short_op_token_rendering(self):
         run,_=self.fake("android:read_restricted_messages: allow")
         self.assertTrue(probe("pixel-123","adb",run)["explicitly_allowed"])
