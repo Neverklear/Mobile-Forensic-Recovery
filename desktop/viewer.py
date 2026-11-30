@@ -14,6 +14,7 @@ from adb_bridge import (list_devices, discover_exports, pull_verified, sha256_fi
 from attachments import export_attachment
 from rcs_import import import_rcs
 from planner_ui import launch_planner
+from conversation_ui import (labels_from_manifest,summarize_threads,preview,readable_report_parts)
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -261,6 +262,12 @@ def main():
     local_case_dir=tk.StringVar(value=str(default_import_folder()))
     selected_part=tk.StringVar()
     usb_approved=tk.BooleanVar(value=False)
+    thread_options=[""]
+    selected_conversation=""
+    def combined_labels():
+        embedded=labels_from_manifest(state.get("manifest",{}))
+        embedded.update(state.get("labels") or {})
+        return embedded
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
     bar=ttk.Frame(root);bar.pack(fill="x",padx=16)
     hashbar=ttk.Frame(root);hashbar.pack(fill="x",padx=16,pady=6)
@@ -271,28 +278,83 @@ def main():
     ttk.Entry(filters,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
     ttk.Label(filters,text="Thread ID").pack(side="left")
     ttk.Entry(filters,textvariable=thread,width=12).pack(side="left",padx=8)
-    panel=ttk.Frame(root);panel.pack(fill="both",expand=True,padx=16,pady=12)
-    box=tk.Text(panel,wrap="word")
-    sb=ttk.Scrollbar(panel,orient="vertical",command=box.yview)
-    box.configure(yscrollcommand=sb.set,state="disabled")
+    notebook=ttk.Notebook(root)
+    notebook.pack(fill="both",expand=True,padx=16,pady=8)
+    conversations_tab=ttk.Frame(notebook)
+    metadata_tab=ttk.Frame(notebook)
+    notebook.add(conversations_tab,text="Conversations")
+    notebook.add(metadata_tab,text="Evidence details / raw metadata")
+    split=ttk.Panedwindow(conversations_tab,orient="horizontal")
+    split.pack(fill="both",expand=True)
+    left=ttk.Frame(split,width=310)
+    right=ttk.Frame(split)
+    split.add(left,weight=1);split.add(right,weight=3)
+    ttk.Label(left,text="CONVERSATIONS",font=("TkDefaultFont",11,"bold")).pack(anchor="w")
+    thread_list=tk.Listbox(left,width=44,exportselection=False,activestyle="none")
+    sl=ttk.Scrollbar(left,orient="vertical",command=thread_list.yview)
+    thread_list.configure(yscrollcommand=sl.set)
+    sl.pack(side="right",fill="y");thread_list.pack(side="left",fill="both",expand=True)
+    box=tk.Text(right,wrap="word",state="disabled")
+    sb=ttk.Scrollbar(right,orient="vertical",command=box.yview)
+    box.configure(yscrollcommand=sb.set)
+    box.tag_configure("heading",font=("TkDefaultFont",10,"bold"))
+    box.tag_configure("body",lmargin1=12,lmargin2=12,spacing3=10)
     sb.pack(side="right",fill="y");box.pack(side="left",fill="both",expand=True)
+    meta=tk.Text(metadata_tab,wrap="word",state="disabled",font=("Consolas",10))
+    meta_scroll=ttk.Scrollbar(metadata_tab,orient="vertical",command=meta.yview)
+    meta.configure(yscrollcommand=meta_scroll.set)
+    meta_scroll.pack(side="right",fill="y");meta.pack(side="left",fill="both",expand=True)
+    def refresh_threads():
+        nonlocal thread_options, selected_conversation
+        thread_list.delete(0,"end")
+        thread_list.insert("end","All captured conversations")
+        thread_options=[""]
+        if state:
+            for tid,n,_,name in summarize_threads(state["records"],combined_labels()):
+                thread_options.append(tid)
+                display=name[:50]+("…" if len(name)>50 else "")
+                thread_list.insert("end",f"{display}  [{n}]  #{tid}")
+        if selected_conversation not in thread_options:
+            selected_conversation=""
+        pos=thread_options.index(selected_conversation)
+        thread_list.selection_set(pos)
+        thread_list.activate(pos)
+    def refresh_meta():
+        meta.config(state="normal");meta.delete("1.0","end")
+        if state:
+            metadata={k:v for k,v in state["manifest"].items() if k!="entry_sha256"}
+            meta.insert("end",json.dumps(metadata,indent=2,ensure_ascii=False))
+            meta.insert("end","\n\nEntry hash inventory verified separately (original source retained).")
+        meta.config(state="disabled")
+    def choose_thread(event=None):
+        nonlocal selected_conversation,page
+        selections=thread_list.curselection()
+        if not selections:return
+        selected_conversation=thread_options[selections[0]]
+        page=0
+        render()
+    thread_list.bind("<<ListboxSelect>>",choose_thread)
     def render():
         nonlocal page
         previous.config(state="disabled");following.config(state="disabled")
         box.config(state="normal");box.delete("1.0","end")
         if state:
-            selected=sorted(filter_records(state["records"],*applied,state.get("labels")),key=time_key)
+            selected=sorted(filter_records(state["records"],*applied,combined_labels()),key=time_key)
+            if selected_conversation:
+                selected=[r for r in selected if str(r.get("thread_id","?"))==selected_conversation]
             visible,page,pages=page_records(selected,page)
             previous.config(state="normal" if page>0 else "disabled")
             following.config(state="normal" if page+1<pages else "disabled")
-            m=state["manifest"]
-            box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
-            for rec in visible:
-                box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+annotations(rec,state.get("labels"))+"\n"+body(rec)+"\n\n")
+            if not visible:
+                box.insert("end","No matching messages. RCS-only history may not be available in this source.\n")
+            for r in visible:
+                heading,content=preview(r,combined_labels())
+                box.insert("end",heading+"\n","heading")
+                box.insert("end",content+"\n\n","body")
             if state.get("source_kind")=="external_rcs_interchange":
-                status.set(f"External RCS source JSON SHA-256: {state['digest']} • {len(selected)} records / {len(state['records'])} total • Source and RCS protocol not independently attested.")
+                status.set(f"External RCS JSON SHA-256: {state['digest']} • {len(selected)} records / {len(state['records'])} total • Source authenticity/RCS identity not attested.")
             else:
-                status.set(f"Archive SHA-256: {state['digest']} • ZIP entry hashes verified • {len(selected)} messages / {len(state['records'])} total • Page {page+1}/{pages} • Independent digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
+                status.set(f"ZIP SHA-256: {state['digest']} • ZIP entries verified • {len(selected)} matching / {len(state['records'])} SMS/MMS messages • Page {page+1}/{pages} • RCS/completeness unverified.")
         box.config(state="disabled")
     def apply_filters():
         nonlocal page,applied
@@ -300,6 +362,7 @@ def main():
     def move_page(delta):
         nonlocal page
         page+=delta;render()
+
     def poll():
         try:
             outcome=results.get_nowait()
@@ -317,11 +380,13 @@ def main():
             m,r,h,external_verified,source_path=outcome
             usb_status.set("Verified local archive: "+str(source_path))
             state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path,source_kind=m.get("source_kind","sms_mms_zip"))
+            refresh_threads()
+            refresh_meta()
             part_entries=sorted(k for k in m.get("entry_sha256",{}) if k.endswith(".bin"))
             part_selector.configure(values=part_entries)
             selected_part.set(part_entries[0] if len(part_entries)==1 else "")
             part_button.config(state="normal" if part_entries else "disabled")
-            apply_filters();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
+            apply_filters();save.config(state="normal");save_filtered.config(state="normal");readable_button.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
         if not p:return
@@ -329,7 +394,7 @@ def main():
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid SHA-256","Enter exactly 64 hexadecimal characters or leave blank.")
             return
-        state.clear();part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[]);save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
+        state.clear();refresh_threads();refresh_meta();part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[]);save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
             try:results.put((*verify(p,exp or None),bool(exp),p))
@@ -346,6 +411,7 @@ def main():
         if not messagebox.askyesno("External RCS data", "This opens a separately supplied RCS interchange, NOT a direct Google Messages acquisition. Source authenticity, RCS classification, and completeness remain unverified. Continue?"):
             return
         state.clear()
+        refresh_threads();refresh_meta()
         part_button.config(state="disabled")
         selected_part.set("")
         part_selector.configure(values=[])
@@ -470,7 +536,7 @@ def main():
         except (OSError,ValueError) as exc:
             messagebox.showerror("Local destination unavailable",str(exc))
             return
-        state.clear();render()
+        state.clear();refresh_threads();refresh_meta();render()
         part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[])
         save.config(state="disabled");save_filtered.config(state="disabled")
         label_button.config(state="disabled");clear_button.config(state="disabled")
@@ -489,12 +555,13 @@ def main():
         try:
             labels,digest=load_labels(p)
             state.update(labels=labels,label_digest=digest)
+            refresh_threads()
             apply_filters()
             status.set(f"Loaded {len(labels)} external contact annotations. Exact address matches only; identity not verified.")
         except Exception as ex:
             messagebox.showerror("Contact labels rejected",type(ex).__name__)
     def clear_labels():
-        state.pop("labels",None);state.pop("label_digest",None);apply_filters()
+        state.pop("labels",None);state.pop("label_digest",None);refresh_threads();apply_filters()
     attachment_results=queue.Queue()
     def poll_attachment():
         try: outcome=attachment_results.get_nowait()
@@ -528,6 +595,49 @@ def main():
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll_attachment)
 
+    def save_readable_report():
+        if not state:return
+        import queue as _queue
+        directory=Path(local_case_dir.get())
+        if not directory.is_dir():directory=Path.home()
+        target=filedialog.asksaveasfilename(defaultextension=".html",
+                  initialdir=str(directory),title="Save readable conversation HTML",
+                  filetypes=[("Derived HTML","*.html")])
+        if not target:return
+        if os.path.exists(target):
+            messagebox.showerror("No overwrite","Select an unused report filename.")
+            return
+        digest=state["digest"]
+        source=state["source_path"]
+        data=list(state["records"])
+        manifest=dict(state["manifest"])
+        labels=combined_labels()
+        kind=state.get("source_kind","sms_mms_zip")
+        status.set("Writing readable HTML report from verified local source...")
+        def worker():
+            try:
+                if sha256_file(source)!=digest:
+                    raise ValueError("Source changed before readable report generation")
+                with open(target,"x",encoding="utf-8",newline="") as out:
+                    for part in readable_report_parts(manifest,data,digest,labels,kind):
+                        out.write(part)
+                    out.flush();os.fsync(out.fileno())
+                if sha256_file(source)!=digest:
+                    raise ValueError("Original source changed; quarantine derived report")
+                readable_results.put(sha256_file(target))
+            except Exception as ex:readable_results.put(ex)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll_readable_report)
+    readable_results=queue.Queue()
+    def poll_readable_report():
+        try:result=readable_results.get_nowait()
+        except queue.Empty:
+            root.after(100,poll_readable_report);return
+        if isinstance(result,Exception):
+            messagebox.showerror("Readable report error",str(result))
+            status.set("Report failed; quarantine any partial output")
+        else:
+            status.set("Readable conversation HTML saved • SHA-256: "+result)
     report_results=queue.Queue()
     def poll_saved_report():
         try: result=report_results.get_nowait()
@@ -568,6 +678,8 @@ def main():
     rcs_opener.pack(side="left",padx=8)
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
     save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
+    readable_button=ttk.Button(bar,text="Save conversation HTML",command=save_readable_report,state="disabled")
+    readable_button.pack(side="left",padx=8)
     ttk.Button(filters,text="Apply filter",command=apply_filters).pack(side="left")
     navigation=ttk.Frame(root);navigation.pack(fill="x",padx=16)
     previous=ttk.Button(navigation,text="Previous page",command=lambda:move_page(-1),state="disabled");previous.pack(side="left")
