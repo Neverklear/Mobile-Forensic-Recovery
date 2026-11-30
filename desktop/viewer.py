@@ -58,6 +58,10 @@ def verify_zip(stream):
         names = [i.filename for i in infos]
         if len(names) > MAX_ENTRIES or len(set(names)) != len(names):
             raise ValueError("Duplicate or excessive entries")
+        if any(i.file_size > 1024*1024 and (i.compress_size == 0 or i.file_size > i.compress_size * 500) for i in infos):
+            raise ValueError("Potential ZIP decompression bomb")
+        if any(i.flag_bits & 1 for i in infos):
+            raise ValueError("Encrypted ZIP entry cannot be verified")
         if sum(i.file_size for i in infos) > MAX_TOTAL:
             raise ValueError("Archive exceeds viewer size limit")
         if any(not re.fullmatch(r"(?:manifest\.json|sms/[0-9]+\.json|mms/[0-9]+/(?:message\.json|addresses/[0-9]+\.json|parts/[0-9]+\.(?:json|bin)))",n) for n in names):
@@ -103,6 +107,8 @@ def verify_zip(stream):
         for n in names:
             if n.startswith("sms/") or n.endswith("/message.json"):
                 j=read_json(z,n)
+                if j.get("source") != ("sms" if n.startswith("sms/") else "mms"):
+                    raise ValueError("Message source/type mismatch")
                 j["_entry"]=n
                 if n.startswith("mms/"):
                     prefix=n.rsplit("/",1)[0]+"/"

@@ -37,6 +37,24 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(filter_records([r],"MESSAGE","8"),[])
         self.assertEqual(direction(r),"Incoming")
         self.assertEqual(timestamp(r),"2023-11-14T22:13:20+00:00")
+    def test_source_type_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"wrong.zip"
+            data=b'{"source":"mms","date":"1700000000000","timestamp_unit":"milliseconds"}'
+            name="sms/0.json"
+            manifest={"format_version":1,"entry_sha256":{name:hashlib.sha256(data).hexdigest()},
+                      "sms_count":1,"mms_count":0,"part_count":0,"address_count":0}
+            with ZipFile(p,"w") as z:
+                z.writestr(name,data);z.writestr("manifest.json",json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError,"source/type"):verify(p)
+    def test_zip_expansion_limit(self):
+        from zipfile import ZIP_DEFLATED
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"bomb.zip"
+            with ZipFile(p,"w",compression=ZIP_DEFLATED) as z:
+                z.writestr("sms/0.json",b"x"*2_000_000)
+                z.writestr("manifest.json",'{}')
+            with self.assertRaisesRegex(ValueError,"decompression bomb"):verify(p)
     def test_orphan_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"test.zip"
