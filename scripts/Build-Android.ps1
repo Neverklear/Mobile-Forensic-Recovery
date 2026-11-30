@@ -20,8 +20,18 @@ try {
     $env:JAVA_HOME = $javaHome
     $env:Path = "$(Join-Path $javaHome 'bin');$originalPath"
     $javaExe = Join-Path $javaHome 'bin\java.exe'
-    $javaVersion = (& $javaExe --version | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch '^(?:openjdk|java)\s+17(?:\.|\s)') {
+    # Consume all native output: Select-Object -First 1 may close the pipe early.
+    $javaVersionLines = @(& $javaExe --version)
+    $javaExitCode = $LASTEXITCODE
+    $javaVersion = if ($javaVersionLines.Count -gt 0) {
+        ([string]$javaVersionLines[0]).Trim()
+    } else {
+        ''
+    }
+    if ($javaExitCode -ne 0) {
+        throw "Java version command failed (exit code $javaExitCode): $javaExe"
+    }
+    if ($javaVersion -notmatch '^(?:openjdk|java)\s+17(?:\.|\s|$)') {
         throw "This project requires JDK 17, but $javaExe reported: $javaVersion"
     }
 
