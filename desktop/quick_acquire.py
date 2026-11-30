@@ -226,6 +226,7 @@ def main():
             selected.clear()
             selected.update(ids)
             authorization.set(False)
+            search.set("")  # Show all chosen threads for explicit review.
             display_rows()
             status.set(f"Selected ONLY {len(ids)} conversation(s) for the chosen contact number(s). "
                        "Review them and re-confirm acquisition authorization.")
@@ -574,11 +575,20 @@ def main():
             elif kind=="rcs_access_changed":
                 phone,allowed,before,after=value
                 restricted_probe_cache[phone]=after
+                # Permission changes may alter which provider rows are visible.
+                # Never allow an acquisition from a pre-change catalog.
+                loaded_catalog={}
+                loaded_scope=None
+                loaded_serial=None
+                loaded_case=None
+                selected.clear()
+                authorization.set(False)
+                display_rows()
                 rcs_status.set("RCS provider access: "+
                     ("enabled" if after["explicitly_allowed"] else "OS default"))
                 status.set("Android restricted-message AppOp "+
                     ("enabled" if allowed else "restored to OS default")+
-                    ". Reload conversations to refresh provider visibility.")
+                    ". Prior catalog and selections cleared; reload conversations.")
             elif kind=="catalog":
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
