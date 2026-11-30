@@ -232,6 +232,17 @@ final class Exporter {
     }
     String export(Uri dest,boolean includeSms,boolean includeMms,String caseReference,String consentUtc,
             AcquisitionScope scope) throws Exception {
+        return exportInternal(dest,null,includeSms,includeMms,caseReference,consentUtc,scope);
+    }
+    String exportToPrivateFile(File destination,boolean includeSms,boolean includeMms,String caseReference,
+            String consentUtc,AcquisitionScope scope) throws Exception {
+        if(destination==null || destination.exists() ||
+           !destination.getParentFile().equals(new File(context.getFilesDir(),"usb-control")))
+            throw new IllegalArgumentException("Invalid private acquisition file");
+        return exportInternal(null,destination,includeSms,includeMms,caseReference,consentUtc,scope);
+    }
+    private String exportInternal(Uri dest,File privateFile,boolean includeSms,boolean includeMms,
+            String caseReference,String consentUtc,AcquisitionScope scope) throws Exception {
         if(scope==null) throw new IllegalArgumentException("Missing acquisition scope");
         this.scope=scope;
         if(!CaseReference.valid(caseReference) || consentUtc==null || consentUtc.isEmpty()) {
@@ -252,7 +263,9 @@ final class Exporter {
                 manifest.put("format_version",1);manifest.put("export_id",UUID.randomUUID().toString());
                 manifest.put("case_reference",caseReference);
                 manifest.put("authorization_acknowledged_device_utc",consentUtc);
-                manifest.put("authorization_note","An in-app checkbox acknowledged authorization; this does not verify identity or legal authority.");
+                manifest.put("authorization_note",privateFile==null?
+                        "An in-app checkbox acknowledged authorization; this does not verify identity or legal authority.":
+                        "An explicitly enabled trusted desktop USB acquisition session authorized the local capture; this is not independent identity/legal-authority attestation.");
                 manifest.put("application","Neverklear Mobile Forensic Recovery 0.1.0-alpha");
                 manifest.put("started_device_utc",start);manifest.put("ended_device_utc",Instant.now().toString());
                 manifest.put("device_timezone",TimeZone.getDefault().getID());
@@ -287,14 +300,17 @@ final class Exporter {
             try(InputStream in=new FileInputStream(stage)){expected=digest(in);}
             check();
             announce("Copying archive to selected local destination",true);
-            try(InputStream in=new FileInputStream(stage);OutputStream out=resolver.openOutputStream(dest,"w")){
+            try(InputStream in=new FileInputStream(stage);OutputStream out=
+                    privateFile==null?resolver.openOutputStream(dest,"w"):
+                            new FileOutputStream(privateFile)){
                 if(out==null) throw new IOException("Destination unavailable");
                 byte[] b=new byte[65536];int n;
                 while((n=in.read(b))!=-1){check();out.write(b,0,n);}
                 out.flush();
             }
             announce("Verifying SHA-256 of destination copy",true);
-            try(InputStream in=resolver.openInputStream(dest)){
+            try(InputStream in=privateFile==null?resolver.openInputStream(dest):
+                    new FileInputStream(privateFile)){
                 if(in==null||!expected.equals(digest(in))) throw new IOException("Readback verification failed");
             }
             check();

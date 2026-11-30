@@ -31,7 +31,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class MainActivity extends ComponentActivity {
-    private CheckBox consent, sms, mms, mmsBinary;
+    private CheckBox consent, sms, mms, mmsBinary, desktopTrust;
     private Spinner dateWindow;
     private static final int[] RECENT_DAYS={7,30,90,365,0};
     private int chosenDays=30;
@@ -142,6 +142,24 @@ public final class MainActivity extends ComponentActivity {
         consent = new CheckBox(this);
         consent.setText("I am the device owner or authorized custodian and consent to this specific local export.");
         root.addView(consent);
+        desktopTrust=new CheckBox(this);
+        desktopTrust.setText("Allow trusted USB desktop acquisition on this device until disabled (requires Android message permission).");
+        desktopTrust.setChecked(getSharedPreferences("neverklear_usb",MODE_PRIVATE).getBoolean("enabled",false));
+        desktopTrust.setOnCheckedChangeListener((button,enabled)->{
+            if(enabled && (!hasAccess() || !consent.isChecked())){
+                desktopTrust.setChecked(false);
+                status.setText("Grant Android SMS permission and acknowledge authorization before trusting USB desktop access.");
+                return;
+            }
+            getSharedPreferences("neverklear_usb",MODE_PRIVATE).edit()
+                .putBoolean("enabled",enabled)
+                .putString("acknowledged_utc",enabled?Instant.now().toString():"")
+                .apply();
+            if(status!=null)status.setText(enabled?
+                "Trusted USB desktop session enabled. The desktop can list permitted SMS/MMS threads and request authorized exports. Disable when finished.":
+                "Trusted USB desktop acquisition disabled.");
+        });
+        root.addView(desktopTrust);
         sms = new CheckBox(this); sms.setText("Include accessible SMS records"); root.addView(sms);
         mms = new CheckBox(this); mms.setText("Include accessible MMS records and parts"); root.addView(mms);
         TextView rangeLabel=new TextView(this);
