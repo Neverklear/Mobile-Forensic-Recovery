@@ -1,0 +1,2 @@
+# 041 Direct private USB client
+Restricted Android shell provider bridge, ADB run-as streaming and SHA-256/ZIP manifest verification. CLI functions check scopes, serials, filenames and no overwrite. The existing Android permission and explicit trusted USB toggle remain mandatory. Synthetic tests cover parsers, phone trust failure and hash of catalog. Not yet validated on real Pixel; debug build only.

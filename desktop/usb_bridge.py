@@ -1,0 +1,153 @@
+"""Direct desktop-to-debug-Android bridge. No manual catalogs or MTP dialogs."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import uuid
+from datetime import datetime,timezone
+from adb_bridge import adb_executable,list_devices,sha256_file
+PACKAGE="com.neverklear.mobileforensics"
+URI="content://"+PACKAGE+".usb"
+SERIAL=re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
+CATALOG=re.compile(r"catalog-[A-Za-z0-9_.-]{1,128}\.json\Z")
+EVIDENCE=re.compile(r"evidence-[a-f0-9-]{36}\.zip\Z")
+DIGEST=re.compile(r"[0-9a-f]{64}\Z")
+RESPONSE=re.compile(r"payload=([A-Za-z0-9_-]+)")
+def available(adb=None,runner=subprocess.run):
+    return list_devices(adb=adb or adb_executable(),runner=runner)
+def call(serial,method,data=None,adb=None,runner=subprocess.run):
+    if not isinstance(serial,str) or not SERIAL.fullmatch(serial):
+        raise ValueError("Invalid ADB serial")
+    if method not in ("ping","catalog","acquire","status","cancel"):
+        raise ValueError("Unknown phone command")
+    if method!="ping" and not isinstance(data,dict):
+        raise ValueError("Missing command data")
+    argument=base64.urlsafe_b64encode(
+        json.dumps(data or {},separators=(",",":")).encode("utf-8")).decode("ascii").rstrip("=")
+    if len(argument)>16384:raise ValueError("USB request too long")
+    args=[adb or adb_executable(),"-s",serial,"shell","content","call","--uri",URI,"--method",method]
+    if method!="ping":args+=["--arg",argument]
+    result=runner(args,capture_output=True,text=True,timeout=180,check=False)
+    if result.returncode:
+        raise RuntimeError("Phone USB companion not available: "+(result.stderr or result.stdout).strip()[:350])
+    match=RESPONSE.search(result.stdout)
+    if match is None:
+        raise RuntimeError("Phone returned no structured response. Enable USB trust in the companion app.")
+    raw=match.group(1)
+    try:payload=json.loads(base64.urlsafe_b64decode(raw+"="*((-len(raw))%4)))
+    except (ValueError,UnicodeError) as error:
+        raise RuntimeError("Invalid phone response") from error
+    if not isinstance(payload,dict):raise ValueError("Invalid phone response shape")
+    if payload.get("state")=="error":
+        raise RuntimeError(str(payload.get("error","Phone rejected request"))[:400])
+    return payload
+def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB"):
+    if type(days)!=int or days not in (0,7,30,90,365):
+        raise ValueError("Invalid date window")
+    if type(sms)!=bool or type(mms)!=bool or not(sms or mms):
+        raise ValueError("Choose SMS or MMS")
+    if type(media)!=bool or media and not mms:
+        raise ValueError("MMS media requires MMS selection")
+    if not isinstance(case,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}",case) or ".." in case:
+        raise ValueError("Invalid case reference")
+    if threads is not None:
+        if not isinstance(threads,(tuple,list)) or not 1<=len(threads)<=50:
+            raise ValueError("Select 1–50 conversations")
+        if any(not isinstance(x,str) or not re.fullmatch(r"[1-9][0-9]{0,17}",x) for x in threads):
+            raise ValueError("Invalid conversation ID")
+        if len(set(threads))!=len(threads):raise ValueError("Duplicate conversations")
+    return {"days":days,"sms":sms,"mms":mms,"media":media,"threads":list(threads or []),"case":case}
+def check_catalog(data):
+    if not isinstance(data,dict) or data.get("schema")!="neverklear.usb_catalog.v1":
+        raise ValueError("Invalid phone catalog format")
+    rows=data.get("conversations")
+    if not isinstance(rows,list) or len(rows)>1000:
+        raise ValueError("Invalid catalog rows")
+    ids=set()
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get("thread_id"),str) or not re.fullmatch(r"[1-9][0-9]{0,17}",row["thread_id"]):
+            raise ValueError("Invalid catalog thread")
+        if row["thread_id"] in ids:raise ValueError("Duplicate thread")
+        ids.add(row["thread_id"])
+        participants=row.get("participants")
+        if not isinstance(participants,list) or len(participants)>32:
+            raise ValueError("Invalid catalog contacts")
+        for person in participants:
+            if not isinstance(person,dict) or not isinstance(person.get("address"),str):
+                raise ValueError("Invalid participant")
+    return rows
+def private_file(serial,filename,destination,adb=None):
+    if not CATALOG.fullmatch(filename) and not EVIDENCE.fullmatch(filename):
+        raise ValueError("Unsafe private phone filename")
+    proc=subprocess.Popen([adb or adb_executable(),"-s",serial,"exec-out",
+           "run-as",PACKAGE,"cat","files/usb-control/"+filename],
+           stdout=destination,stderr=subprocess.PIPE)
+    try:_,stderr=proc.communicate(timeout=3600)
+    except subprocess.TimeoutExpired as error:
+        proc.kill();proc.communicate()
+        raise RuntimeError("Phone USB data transfer timed out") from error
+    if proc.returncode:
+        raise RuntimeError("ADB run-as unavailable (requires debug APK): "+
+                          stderr.decode("utf-8","replace")[:250])
+def catalog(serial,config,adb=None,runner=subprocess.run,reader=None):
+    response=call(serial,"catalog",config,adb,runner)
+    name=response.get("filename");sha=response.get("sha256")
+    if not isinstance(name,str) or not CATALOG.fullmatch(name) or not isinstance(sha,str) or not DIGEST.fullmatch(sha):
+        raise ValueError("Invalid phone metadata location or digest")
+    if reader is None:
+        import io
+        output=io.BytesIO();private_file(serial,name,output,adb);raw=output.getvalue()
+    else:raw=reader(serial,name)
+    if len(raw)>8*1024*1024 or hashlib.sha256(raw).hexdigest()!=sha:
+        raise ValueError("Phone catalog SHA-256 or size invalid")
+    parsed=json.loads(raw.decode("utf-8"))
+    check_catalog(parsed)
+    return parsed,sha,raw
+def acquire(serial,config,adb=None,runner=subprocess.run):
+    answer=call(serial,"acquire",config,adb,runner)
+    job=answer.get("job")
+    if answer.get("state")!="running" or not isinstance(job,str) or not re.fullmatch(r"[a-f0-9-]{36}",job):
+        raise RuntimeError("Phone did not start acquisition")
+    return job
+def progress(serial,job,adb=None,runner=subprocess.run):
+    if not isinstance(job,str) or not re.fullmatch(r"[a-f0-9-]{36}",job):
+        raise ValueError("Bad acquisition job")
+    result=call(serial,"status",{"job":job},adb,runner)
+    if result.get("state") not in ("running","complete","error"):
+        raise ValueError("Invalid acquisition state")
+    return result
+def cancel(serial,adb=None,runner=subprocess.run):
+    return call(serial,"cancel",{},adb,runner)
+def receive(serial,filename,digest,folder,verify,adb=None,transfer=None):
+    if not isinstance(filename,str) or not EVIDENCE.fullmatch(filename):
+        raise ValueError("Unsafe phone ZIP file")
+    if not isinstance(digest,str) or not DIGEST.fullmatch(digest):
+        raise ValueError("Missing phone ZIP SHA-256")
+    folder=Path(folder).expanduser()
+    if not folder.is_dir():raise ValueError("Case folder missing")
+    dest=folder/filename
+    log=Path(str(dest)+".transfer.json")
+    if dest.exists() or log.exists():raise FileExistsError("ZIP already imported into this case")
+    partial=folder/("."+filename+".partial-"+uuid.uuid4().hex)
+    with open(partial,"xb") as output:
+        if transfer is None:private_file(serial,filename,output,adb)
+        else:transfer(serial,filename,output)
+        output.flush();os.fsync(output.fileno())
+    if sha256_file(partial)!=digest:
+        raise ValueError("Source/destination digest mismatch; quarantine "+str(partial))
+    manifest,records,result=verify(partial,digest)
+    os.link(partial,dest)
+    if sha256_file(dest)!=digest:raise ValueError("Published ZIP digest mismatch")
+    with open(log,"x",encoding="utf-8") as output:
+        json.dump({"source":"USB-debug private companion","adb_serial":serial,
+                   "phone_filename":filename,"source_sha256":digest,
+                   "workstation_sha256":digest,"entry_hashes_verified":True,
+                   "utc":datetime.now(timezone.utc).isoformat(),
+                   "attestation":"Transfer integrity; no independent source attestation"},output,indent=2)
+        output.flush();os.fsync(output.fileno())
+    try:partial.unlink()
+    except OSError:pass
+    return dest,manifest,records,result
