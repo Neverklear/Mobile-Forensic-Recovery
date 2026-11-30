@@ -14,6 +14,17 @@ class DirectBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):options(7,False,False)
         with self.assertRaises(ValueError):options(7,True,False,True)
         with self.assertRaises(ValueError):options(7,True,True,False,["42","42"])
+    def test_explicit_all_scope_and_reject_ambiguous_selection(self):
+        request=options(days=90,all_threads=True,case="CASE-ALL")
+        self.assertIs(request["all_threads"],True)
+        self.assertEqual(request["threads"],[])
+        with self.assertRaises(ValueError):
+            options(all_threads=True,threads=["42"])
+        with self.assertRaises(ValueError):
+            options(all_threads=1)
+        with self.assertRaises(ValueError):
+            options(threads=[])
+
     def test_catalog_transfer_needs_no_file_dialog(self):
         raw=json.dumps({"schema":"neverklear.usb_catalog.v1","conversations":[
             {"thread_id":"42","participants":[{"address":"+15550001","name":"Synthetic"}],
