@@ -52,7 +52,9 @@ def addresses(record):
             and a["address"]!="insert-address-token"]
 
 def protocol(record):
-    if record.get("source")=="rcs_external_import":return "RCS (external claim)"
+    if record.get("source_protocol")=="google_messages_web_unknown_transport":
+        return "Messages web (RCS/SMS/MMS unknown)"
+    if record.get("source")=="rcs_external_import":return "External chat (protocol unverified)"
     return "SMS" if record.get("_entry","").startswith("sms/") else "MMS"
 
 def outgoing(record):

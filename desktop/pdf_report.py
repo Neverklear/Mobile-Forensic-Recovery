@@ -46,9 +46,15 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
     styles.add(ParagraphStyle(name="NKMeta",fontName=font,
         fontSize=8,leading=11,textColor=colors.HexColor("#555555"),spaceAfter=4))
     external=manifest.get("source_kind")=="external_rcs_interchange"
-    title="NEVERKLEAR | EXTERNAL RCS REPORT" if external else "NEVERKLEAR | CONVERSATION REPORT"
-    disclaimer=("Derived from externally supplied interchange JSON. The claimed RCS protocol, "
-                "participant identity, source authenticity and completeness have NOT been independently verified."
+    web=manifest.get("source_capture_surface")=="google_messages_web"
+    title=("NEVERKLEAR | GOOGLE MESSAGES WEB REVIEW" if web else
+           "NEVERKLEAR | EXTERNAL CHAT REVIEW" if external else
+           "NEVERKLEAR | CONVERSATION REPORT")
+    disclaimer=("Derived from paired, user-visible Google Messages web, which mixes RCS, SMS, "
+                "and MMS. Source authenticity, exact transport, attachment bytes and historical "
+                "completeness have NOT been independently verified."
+                if web else "Derived from externally supplied interchange JSON. The claimed "
+                "chat protocol, identities and completeness are NOT independently verified."
                 if external else
                 "Derived from a verified Android SMS/MMS logical export. Original source remains unchanged. "
                 "This is not proof of complete conversation history, identity, or court admissibility.")
@@ -60,6 +66,12 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
         "Device: "+str(manifest.get("manufacturer",""))+" "+
                     str(manifest.get("model","")),
         "Acquisition scope: "+str(manifest.get("scope_description","not recorded")),
+        ("Web conversation label (unverified): "+
+          str(manifest.get("conversation_label_unverified","")) if web else
+         "Source: Android SMS/MMS provider" if not external else "Source: external chat interchange"),
+        ("Browser capture end reason: "+
+          str(manifest.get("web_coverage",{}).get("stop_reason","unknown")) if web else
+         "Unverified coverage/completeness"),
         "SMS count: "+str(manifest.get("sms_count","?"))+
           " | MMS count: "+str(manifest.get("mms_count","?"))+
           " | displayed records: "+str(len(records)),

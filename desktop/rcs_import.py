@@ -104,9 +104,12 @@ def import_rcs(path,external_digest=None):
                 raise ValueError("Invalid claimed attachment digest")
             parts.append({"fn":filename,"ct":mime,"claimed_sha256":sha,
                           "payload_status":"external_unverified"})
+        is_web="Neverklear Google Messages paired-browser capture" in str(
+            provenance.get("source_tool",""))
         result.append({
             "_entry":"external-rcs/"+str(index),"source":"rcs_external_import",
-            "source_protocol":"externally_claimed_rcs_not_attested",
+            "source_protocol":("google_messages_web_unknown_transport" if is_web
+                               else "externally_claimed_rcs_not_attested"),
             "timestamp_unit":"milliseconds","date":str(date),
             "thread_id":"rcs:"+conversation,"message_id":mid,"event":event,
             "direction_label":direction.capitalize(),"address":sender,
@@ -119,6 +122,12 @@ def import_rcs(path,external_digest=None):
         "source_kind":"external_rcs_interchange","format_version":SCHEMA,
         "source_provenance_claims":provenance,"rcs_message_event_count":len(result),
         "sms_count":0,"mms_count":0,"entry_sha256":{},
+        "case_reference":provenance.get("case_reference","external-unverified"),
+        "source_capture_surface":("google_messages_web" if
+            "Neverklear Google Messages paired-browser capture" in str(
+                provenance.get("source_tool","")) else "third_party_interchange"),
+        "conversation_label_unverified":provenance.get("conversation_label_unverified",""),
+        "web_coverage":provenance.get("web_coverage",{}),
         "limitations":"Externally supplied; RCS protocol, completeness, identity and source authenticity NOT verified. Attachment digests are unverified claims."
     }
     return manifest,result,digest

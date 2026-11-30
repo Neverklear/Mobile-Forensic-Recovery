@@ -1,0 +1,2 @@
+# 055 — Explicit unknown transport labels in Google Messages web review
+2026-11-30. Web browser UI records now have source_protocol=google_messages_web_unknown_transport; conversation view says RCS/SMS/MMS unknown; the PDF title and limitations explicitly declare unverified transport, media and historical coverage, and retain original unverified conversation header and page-load stop reason. Existing Android SMS/MMS archive importer is unchanged. Third-party interchange remains separately labeled. Synthetic tests and Windows pairing/UI need validation.
