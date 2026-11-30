@@ -1,0 +1,7 @@
+# 024 — No acquisition progress on Pixel 10 Pro XL (2026-11-30)
+
+User observed an indefinite spinner for approximately three minutes. Read-only ADB diagnostics showed app PID 23674 alive, 3.6% process CPU, 72 GB /data storage available and no detected AndroidRuntime fatal exception or ActivityManager ANR within the queried log window. This establishes neither successful progress nor a hang. Reading the repository confirmed that the background exporter had **no phase or counter feedback** until final SHA-256 verification. The logical ZIP contains distinct entries for SMS, MMS, addresses and parts and can take significant time.
+
+Correction: introduce throttled metadata-only Exporter.ProgressListener callbacks (phase, SMS/MMS/address/part counts, media bytes) and an independent once-per-second main-thread heartbeat displaying elapsed time and time since last reported progress. Stale progress >=30 seconds is clearly marked as 'may be busy or stalled', not a detected failure. The old running acquisition cannot receive this instrumentation until a new build is installed. Do not interrupt an actively exporting device solely to deploy it. Added ProgressText JUnit tests.
+
+Known remaining limitation: provider calls may block before returning cursors; cancel token alone may not interrupt a provider operation. CancellationSignal and bounded handling should be considered in a separate change. New CI and real Pixel validation pending.

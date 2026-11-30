@@ -53,3 +53,7 @@ The desktop viewer lists available raw MMS binary parts from a fully verified ar
 ## Repository evidence safeguards
 
 Case archives, contact exports, transfer sidecars, derived HTML, database files, private keys and local environment secrets must never be committed to this public repository. The expanded ignore rules reduce accidental staging, and CI now checks tracked paths for forbidden evidence/secret patterns. These safeguards **do not replace** code review, secrets scanning, encrypted case storage or customer privacy procedures.
+
+## Acquisition progress visibility (Android)
+
+The acquisition screen now displays phase (SMS/MMS query, entry writing, payload stream, ZIP hash, local copy, readback), running record and attachment-byte counters, elapsed time and a notice if no progress callback has arrived for 30 seconds. This makes a slow content provider visible without displaying message text or addresses. The notice indicates **potential** stalls, not proof of a hung process. Progress counters are live snapshots, not claims of completeness; only successful final SHA-256 readback validates transfer integrity. New Java unit tests check progress formatting. Physical Pixel verification pending.

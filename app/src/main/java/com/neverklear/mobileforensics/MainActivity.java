@@ -14,6 +14,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import java.time.Instant;
 import android.view.View;
 import android.view.WindowManager;
@@ -28,6 +31,30 @@ public final class MainActivity extends ComponentActivity {
     private boolean running, pending;
     private AtomicBoolean cancelled = new AtomicBoolean(false);
     private boolean chosenSms, chosenMms;
+    private final Handler progressHandler = new Handler(Looper.getMainLooper());
+    private Runnable progressTicker;
+    private volatile String currentProgress = "Initializing";
+    private volatile long lastProgressElapsed;
+    private long acquisitionStartedElapsed;
+    private void startProgressTicker() {
+        acquisitionStartedElapsed=SystemClock.elapsedRealtime();
+        lastProgressElapsed=acquisitionStartedElapsed;
+        currentProgress="Initializing acquisition";
+        progressTicker=new Runnable() {
+            @Override public void run() {
+                if(!running || isDestroyed()) return;
+                long now=SystemClock.elapsedRealtime();
+                status.setText(ProgressText.format(currentProgress,
+                        now-acquisitionStartedElapsed,now-lastProgressElapsed,cancelled.get()));
+                progressHandler.postDelayed(this,1000);
+            }
+        };
+        progressHandler.post(progressTicker);
+    }
+    private void stopProgressTicker() {
+        if(progressTicker!=null) progressHandler.removeCallbacks(progressTicker);
+        progressTicker=null;
+    }
     private static final String KEY_PENDING = "picker_pending";
     private static final String KEY_SMS = "picker_sms";
     private static final String KEY_MMS = "picker_mms";
@@ -143,13 +170,21 @@ public final class MainActivity extends ComponentActivity {
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText("Acquiring accessible records. Keep this screen open.");
+        startProgressTicker();
+        final Exporter.ProgressListener onProgress=(phase,smsTotal,mmsTotal,partsTotal,addrTotal,mediaBytes)->{
+            currentProgress=phase+" | SMS: "+smsTotal+" | MMS: "+mmsTotal+
+                    " | Parts: "+partsTotal+" | Addresses: "+addrTotal+
+                    " | Media: "+(mediaBytes/1024)+" KiB";
+            lastProgressElapsed=SystemClock.elapsedRealtime();
+        };
         new Thread(()->{
             String outcome;
-            try { outcome=new Exporter(getApplicationContext(),token).export(uri,s,m,caseId,acknowledgedUtc); }
+            try { outcome=new Exporter(getApplicationContext(),token,onProgress).export(uri,s,m,caseId,acknowledgedUtc); }
             catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence. Temporary app-cache data may require authorized cleanup."; }
             final String resultText=outcome;
             runOnUiThread(()->{
                 if(isDestroyed()) return;
+                stopProgressTicker();
                 running=false; start.setEnabled(true); consent.setEnabled(true); consent.setChecked(false);
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
                 caseReference.setEnabled(true);
@@ -160,6 +195,6 @@ public final class MainActivity extends ComponentActivity {
         },"consented-export").start();
     }
     @Override protected void onStop() { super.onStop(); if(running) cancelled.set(true); }
-    @Override protected void onDestroy() { cancelled.set(true); super.onDestroy(); }
+    @Override protected void onDestroy() { stopProgressTicker(); cancelled.set(true); super.onDestroy(); }
 }
 
