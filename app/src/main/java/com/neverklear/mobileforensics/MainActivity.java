@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import java.time.Instant;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
@@ -23,6 +24,7 @@ public final class MainActivity extends ComponentActivity {
     private CheckBox consent, sms, mms;
     private Button start, cancel, permission;
     private TextView status;
+    private EditText caseReference;
     private boolean running, pending;
     private AtomicBoolean cancelled = new AtomicBoolean(false);
     private boolean chosenSms, chosenMms;
@@ -58,6 +60,8 @@ public final class MainActivity extends ComponentActivity {
         });
         scroll.addView(root);
         setContentView(scroll);
+        int oldStages=Exporter.pruneStaleStages(getApplicationContext());
+        if (oldStages>0) android.util.Log.i("NeverklearForensics","Removed "+oldStages+" stale app-owned temporary ZIPs");
         TextView brand = new TextView(this);
         brand.setText("NEVERKLEAR TECHNOLOGIES");
         brand.setTextColor(Color.rgb(0,110,115)); brand.setTextSize(13); root.addView(brand);
@@ -67,6 +71,14 @@ public final class MainActivity extends ComponentActivity {
         note.setText("LOCAL LOGICAL EXPORT • ALPHA\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+
                 "\nThis tool reads only messages Android makes available to authorized apps. It cannot establish completeness, recover deleted data or guarantee court admissibility. Installation and export change device state. Use a test device first.");
         note.setTextSize(16); root.addView(note);
+        TextView caseLabel = new TextView(this);
+        caseLabel.setText("Case / ticket reference (2–64 letters, numbers, dots, dashes or underscores; no customer names)");
+        root.addView(caseLabel);
+        caseReference = new EditText(this);
+        caseReference.setSingleLine(true);
+        caseReference.setHint("Case ID, e.g. T-2421");
+        caseReference.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
+        root.addView(caseReference);
         consent = new CheckBox(this);
         consent.setText("I am the device owner or authorized custodian and consent to this specific local export.");
         root.addView(consent);
@@ -94,8 +106,8 @@ public final class MainActivity extends ComponentActivity {
     }
     private void choose() {
         if(running || pending) return;
-        if(!consent.isChecked() || (!sms.isChecked()&&!mms.isChecked()) || !hasAccess()) {
-            status.setText("Consent, at least one source, and Android message permission are required."); return;
+        if(!consent.isChecked() || (!sms.isChecked()&&!mms.isChecked()) || !hasAccess() || !CaseReference.valid(caseReference.getText().toString().trim())) {
+            status.setText("A valid case reference, consent, at least one source, and Android message permission are required."); return;
         }
         chosenSms=sms.isChecked(); chosenMms=mms.isChecked();
         new AlertDialog.Builder(this).setTitle("Confirm export")
@@ -118,23 +130,29 @@ public final class MainActivity extends ComponentActivity {
         if(!"com.android.externalstorage.documents".equals(a) && !"com.android.providers.downloads.documents".equals(a)) {
             status.setText("Destination rejected: select device storage or Downloads, not a third-party provider."); return;
         }
-        if(!consent.isChecked() || !hasAccess()) { status.setText("Authorization no longer available."); return; }
+        if(!consent.isChecked() || !hasAccess() || !CaseReference.valid(caseReference.getText().toString().trim())) {
+            status.setText("Case reference or authorization no longer available."); return;
+        }
         running=true; cancelled=new AtomicBoolean(false);
         final AtomicBoolean token=cancelled;
         final boolean s=chosenSms,m=chosenMms;
+        final String caseId=caseReference.getText().toString().trim();
+        final String acknowledgedUtc=Instant.now().toString();
         start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
+        caseReference.setEnabled(false);
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText("Acquiring accessible records. Keep this screen open.");
         new Thread(()->{
             String outcome;
-            try { outcome=new Exporter(getApplicationContext(),token).export(uri,s,m); }
+            try { outcome=new Exporter(getApplicationContext(),token).export(uri,s,m,caseId,acknowledgedUtc); }
             catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence. Temporary app-cache data may require authorized cleanup."; }
             final String resultText=outcome;
             runOnUiThread(()->{
                 if(isDestroyed()) return;
                 running=false; start.setEnabled(true); consent.setEnabled(true); consent.setChecked(false);
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
+                caseReference.setEnabled(true);
                 cancel.setEnabled(false); progress.setVisibility(View.GONE);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 status.setText(resultText);

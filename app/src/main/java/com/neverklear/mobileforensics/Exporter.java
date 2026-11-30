@@ -30,6 +30,18 @@ final class Exporter {
     private static final String[] PART={"_id","mid","seq","ct","name","chset","cid","cl","fn","text"};
     private static final String[] ADDR={"_id","msg_id","address","type","charset"};
     Exporter(Context c,AtomicBoolean token){context=c;resolver=c.getContentResolver();cancel=token;}
+    static int pruneStaleStages(Context ctx) {
+        File[] old=ctx.getCacheDir().listFiles((dir,name) ->
+                name.startsWith("acquisition-") && name.endsWith(".zip"));
+        if(old==null) return 0;
+        long cutoff=System.currentTimeMillis()-72L*60*60*1000;
+        int removed=0;
+        for(File candidate:old) {
+            if(candidate.isFile() && candidate.lastModified()>0 && candidate.lastModified()<cutoff
+                    && candidate.delete()) removed++;
+        }
+        return removed;
+    }
     private void check() throws InterruptedIOException {
         if(cancel.get() || Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Cancelled");
     }
@@ -144,7 +156,10 @@ final class Exporter {
         while((n=input.read(b))!=-1){check();d.update(b,0,n);}
         return hex(d.digest());
     }
-    String export(Uri dest,boolean includeSms,boolean includeMms) throws Exception {
+    String export(Uri dest,boolean includeSms,boolean includeMms,String caseReference,String consentUtc) throws Exception {
+        if(!CaseReference.valid(caseReference) || consentUtc==null || consentUtc.isEmpty()) {
+            throw new IllegalArgumentException("Missing case reference or acknowledgment");
+        }
         File stage=File.createTempFile("acquisition-",".zip",context.getCacheDir());
         String start=Instant.now().toString();
         try {
@@ -156,6 +171,9 @@ final class Exporter {
                 check();
                 JSONObject manifest=new JSONObject();
                 manifest.put("format_version",1);manifest.put("export_id",UUID.randomUUID().toString());
+                manifest.put("case_reference",caseReference);
+                manifest.put("authorization_acknowledged_device_utc",consentUtc);
+                manifest.put("authorization_note","An in-app checkbox acknowledged authorization; this does not verify identity or legal authority.");
                 manifest.put("application","Neverklear Mobile Forensic Recovery 0.1.0-alpha");
                 manifest.put("started_device_utc",start);manifest.put("ended_device_utc",Instant.now().toString());
                 manifest.put("device_timezone",TimeZone.getDefault().getID());
@@ -190,7 +208,9 @@ final class Exporter {
             // Never delete an existing destination. Failed files must be quarantined by the operator.
             throw e;
         }finally{
-            if(!stage.delete()) stage.deleteOnExit();
+            if(!stage.delete() && stage.exists()) {
+                android.util.Log.w("NeverklearForensics","Private stage could not be removed; stale-stage cleanup will retry");
+            }
         }
     }
 }

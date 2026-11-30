@@ -44,7 +44,7 @@ jobs:
           fi
       - name: Compile and lint
         id: compile
-        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug
+        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
       - name: Verify debug APK and record digest
         id: verify
         run: |

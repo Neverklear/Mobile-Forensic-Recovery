@@ -34,3 +34,7 @@ The build enforces Java compiler warnings as errors (`-Xlint:deprecation -Werror
 ## USB workstation handoff
 
 The desktop viewer now detects connected, authorized ADB devices and can retrieve **only a specifically named ZIP** already created by the companion app in the phone Download or Documents folder. The technician confirms authorization and enters the original SHA-256 displayed on the phone. The USB bridge does not install applications, change permissions, read private messages, or delete device files. Failed/mismatched transfers remain as clearly named local partial files for quarantine. A verified transfer is published without overwriting existing files. The workstation must use protected local case storage. Source export, permission and completeness still require actual device tests; this is not a way around READ_SMS restrictions.
+
+## Case reference and consent timestamp
+
+Each new acquisition requires an operator-supplied case/ticket ID and a visible authorization acknowledgment. The archive manifest now includes that ID and the **device-clock** timestamp of acknowledgment. This is context and workflow evidence, not identity or legal-authority verification. Operator must maintain a separate custody record and independently verify device clock. The app attempts to remove its own cache-staging ZIPs older than 72 hours when launched. This never deletes the source SMS/MMS store or operator-selected exported ZIP; secure flash erasure is not implied.
