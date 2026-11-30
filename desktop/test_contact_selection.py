@@ -36,6 +36,36 @@ class ContactSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):selected_contact_threads(self.index,[999])
         with self.assertRaises(ValueError):selected_contact_threads(self.index,[0],limit=0)
 
+    def test_conflicting_names_for_one_number_are_not_duplicate_contacts(self):
+        self.catalog["conversations"].append({"thread_id":"17","participants":[
+            {"name":"Alternate saved label","address":"+15550000001"}]})
+        rows=contact_index(self.catalog)
+        number=[r for r in rows if r["address"]=="+15550000001"]
+        self.assertEqual(len(number),1)
+        self.assertIn("Conflicting",number[0]["name"])
+        self.assertEqual(number[0]["threads"],{"11","12","17"})
+        self.assertEqual(len(matching_contacts(rows,"Alternate saved label")),1)
+        self.assertEqual(len(matching_contacts(rows,"A1. ICE Wife Megan")),1)
+
+    def test_duplicate_thread_ids_and_no_recipient_do_not_overcollect(self):
+        self.catalog["conversations"].append({"thread_id":"11","participants":[
+            {"name":"A1. ICE Wife Megan","address":"+15550000001"}]})
+        self.catalog["conversations"].append({"thread_id":"16","participants":[]})
+        rows=contact_index(self.catalog)
+        wife=matching_contacts(rows,"ice wife")
+        self.assertEqual(len(wife),1)
+        self.assertEqual(selected_contact_threads(rows,[rows.index(wife[0])]),
+                         (["11","12"],["12"]))
+
+    def test_limit_applies_to_unique_conversations(self):
+        entries=[{"thread_id":str(i),"participants":[
+            {"name":"Synthetic","address":"+15550000001"}]}
+            for i in range(1,52)]
+        rows=contact_index({"conversations":entries})
+        with self.assertRaisesRegex(ValueError,"maximum is 50"):
+            selected_contact_threads(rows,[0])
+        self.assertEqual(len(selected_contact_threads(rows,[0],limit=51)[0]),51)
+
     def test_duplicate_participants_do_not_duplicate_thread(self):
         self.catalog["conversations"].append({"thread_id":"16","participants":[
             {"name":"A1. ICE Wife Megan","address":"+15550000001"},
