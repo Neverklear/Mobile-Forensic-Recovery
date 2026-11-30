@@ -13,3 +13,31 @@ __pycache__/
 evidence/
 cases/
 
+
+# Case material and derived workstation outputs: never commit to this public repo.
+/exports/
+/case-data/
+/custody/
+/reports/
+/private/
+*.transfer.json
+*.partial-*
+*.csv
+*.html
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+sms-*.xml
+mms-*.xml
+messages-*.xml
+backup-*.xml
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+!.env.example

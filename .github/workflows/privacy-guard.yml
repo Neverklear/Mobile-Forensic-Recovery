@@ -1,0 +1,25 @@
+name: Evidence and secret path guard
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject case material and secrets in tracked repository files
+        shell: bash
+        run: |
+          set -euo pipefail
+          regex='(^|/)(cases|evidence|exports|case-data|custody|reports|private)/|(\.jks|\.keystore|\.p12|\.pfx|\.pem|\.key|\.sqlite|\.sqlite3|\.db|\.transfer\.json|\.partial-[^/]+)$|(^|/)\.env(\.[^/]*)?$'
+          bad=$(git ls-files | grep -Ei "$regex" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Tracked files contain potential evidence or secrets; remove them from the index."
+            echo "$bad"
+            exit 1
+          fi
+          echo "No forbidden high-risk file paths are tracked."

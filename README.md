@@ -46,3 +46,7 @@ Full and filtered HTML reports are written incrementally by a background worker.
 ## Export one verified MMS attachment
 
 The desktop viewer lists available raw MMS binary parts from a fully verified archive. Choose a part and save it as a **new** derived file. The utility rechecks the original ZIP digest, verifies the selected part against its manifest SHA-256 and atomically publishes the output without overwriting another file. Failed files are left with a partial/quarantine suffix; they are not considered evidence. It does not decode MMS media in place or assert that every attachment is accessible through Android's provider. Keep the original ZIP unchanged.
+
+## Repository evidence safeguards
+
+Case archives, contact exports, transfer sidecars, derived HTML, database files, private keys and local environment secrets must never be committed to this public repository. The expanded ignore rules reduce accidental staging, and CI now checks tracked paths for forbidden evidence/secret patterns. These safeguards **do not replace** code review, secrets scanning, encrypted case storage or customer privacy procedures.
