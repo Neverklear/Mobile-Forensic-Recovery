@@ -105,3 +105,7 @@ Click **Plan selective acquisition** in the desktop viewer. The separate plannin
 ## Readable conversations and source metadata
 
 The desktop viewer now has a **Conversations** tab with a left-hand thread/participant list (names are optional and unverified), chronological message text, sender reference, timestamps and SMS/MMS/RCS-external source labels. Acquisition manifest and raw metadata live in a separate **Evidence details** tab rather than appearing before every message. MMS presentation SMIL is excluded from the readable text view without modifying the original ZIP. **Save conversation HTML** produces a second, human-readable offline, escaped report while retaining the original raw HTML report option and source-file SHA-256 pre/post checks. External RCS imported files are visibly marked unverified.
+
+## Optional owner-visible web conversation capture (consumer RCS research)
+
+An experimental, no-network, operator-triggered script at `desktop/rcs_web_capture.js` captures only **already rendered** messages from a paired Google Messages for web conversation, labeled as an unverified external source. It generates the `neverklear.rcs.interchange.v1` JSON consumed by **Import external RCS JSON**. It is NOT a Google Messages private database extractor, does not identify SMS vs RCS transport, and may omit older history, media and unsupported timestamps. Instructions and scope/custody caveats are in `docs/RCS-WEB-CAPTURE.md`.
