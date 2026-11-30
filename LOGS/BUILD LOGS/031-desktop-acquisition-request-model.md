@@ -1,0 +1,2 @@
+# 032 — Desktop conversation catalog / scoped request model
+Date 2026-11-30. Added strict read-only JSON catalog parser, numeric local Android thread ID checks, contact labels as unverified annotations, date and SMS/MMS/media selection validation, a non-overwriting request writer, SHA-256 catalog identifier and synthetic unit tests. This is a preparation workflow; it cannot access Google Messages private/RCS-only conversations. The Android request import and desktop UI are separate commits. Physical Pixel validation pending.
