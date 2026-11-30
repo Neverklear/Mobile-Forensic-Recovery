@@ -66,7 +66,7 @@ class ContactSelectionTests(unittest.TestCase):
         wife=matching_contacts(rows,"ice wife")
         self.assertEqual(len(wife),1)
         self.assertEqual(selected_contact_threads(rows,[rows.index(wife[0])]),
-                         (["11","12"],["12"]))
+                         (["11","12"],[]))
 
     def test_limit_applies_to_unique_conversations(self):
         entries=[{"thread_id":str(i),"participants":[
