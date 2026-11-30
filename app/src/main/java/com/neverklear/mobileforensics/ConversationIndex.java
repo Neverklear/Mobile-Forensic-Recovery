@@ -62,7 +62,7 @@ final class ConversationIndex {
         canonicalCache.put(id,address);
         return address;
     }
-    private String contactName(String address) {
+    String contactName(String address) {
         if(!canReadContacts || address==null || address.isEmpty())return null;
         if(contactCache.containsKey(address))return contactCache.get(address);
         String label=null;

@@ -10,7 +10,6 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.Telephony;
-import android.database.Cursor;
 import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,6 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class UsbControlProvider extends ContentProvider {
     private static final int MAX_CATALOG_RECORDS=300000;
     private static final int MAX_CATALOG_BYTES=8*1024*1024;
+    private static final int MAX_PREVIEW_PARTICIPANTS=32;
+    private static final int MAX_MMS_ADDRESS_LOOKUPS_PER_THREAD=8;
     private static final Object LOCK=new Object();
     private static volatile Job current;
     private static final String ROOT="usb-control";
@@ -127,11 +128,83 @@ public final class UsbControlProvider extends ContentProvider {
     private static class Preview {
         long count,last;
         String snippet="";
+        final LinkedHashSet<String> addresses=new LinkedHashSet<>();
+        int addressLookups,lookupFailures;
+    }
+    private static boolean usableAddress(String address) {
+        return address!=null && !address.trim().isEmpty() &&
+                address.length()<=256 &&
+                !"insert-address-token".equalsIgnoreCase(address.trim());
+    }
+    private static void addAddress(Preview entry,String address) {
+        if(usableAddress(address) && entry.addresses.size()<MAX_PREVIEW_PARTICIPANTS)
+            entry.addresses.add(address);
+    }
+    private void sampleMmsAddresses(String messageId,Preview entry) {
+        if(messageId==null || !messageId.matches("[1-9][0-9]{0,17}") ||
+                entry.addressLookups>=MAX_MMS_ADDRESS_LOOKUPS_PER_THREAD ||
+                entry.addresses.size()>=MAX_PREVIEW_PARTICIPANTS)return;
+        entry.addressLookups++;
+        try(Cursor cursor=context().getContentResolver().query(
+                Telephony.Mms.Addr.getAddrUriForMessage(messageId),
+                new String[]{"address","type"},null,null,null)) {
+            if(cursor==null) {
+                entry.lookupFailures++;
+                return;
+            }
+            while(cursor.moveToNext() && entry.addresses.size()<MAX_PREVIEW_PARTICIPANTS){
+                String address=val(cursor,"address");
+                // MMS contains a placeholder FROM address for outgoing messages.
+                // Never expose it as a participant or use it for identity matching.
+                addAddress(entry,address);
+            }
+        }catch(SecurityException|IllegalArgumentException exception){
+            // Address preview is best effort; the verified exporter separately
+            // records MMS address provider errors in the evidence manifest.
+            entry.lookupFailures++;
+        }
+    }
+    private String mmsTextPreview(String messageId){
+        if(messageId==null || !messageId.matches("[1-9][0-9]{0,17}"))
+            return "MMS (attachment or message)";
+        try(Cursor cursor=context().getContentResolver().query(
+                Uri.parse("content://mms/part"),
+                new String[]{"ct","text"},"mid=?",new String[]{messageId},null)){
+            if(cursor!=null){
+                while(cursor.moveToNext()){
+                    String mime=val(cursor,"ct"),text=val(cursor,"text");
+                    if("text/plain".equalsIgnoreCase(mime) &&
+                            text!=null && !text.trim().isEmpty()){
+                        text=text.trim();
+                        return text.length()>100?text.substring(0,100):text;
+                    }
+                }
+            }
+        }catch(SecurityException|IllegalArgumentException ignored){
+            // The readable message preview is optional; source ZIP acquisition
+            // still retains original provider records and media-scope details.
+        }
+        return "MMS (attachment or message)";
+    }
+    private static List<String> orderedObservedThreads(Map<String,Preview> sms,
+                                                          Map<String,Preview> mms){
+        LinkedHashSet<String> ids=new LinkedHashSet<>();
+        ids.addAll(sms.keySet());ids.addAll(mms.keySet());
+        List<String> order=new ArrayList<>(ids);
+        order.sort((left,right)->{
+            Preview ls=sms.get(left),lm=mms.get(left),rs=sms.get(right),rm=mms.get(right);
+            long l=Math.max(ls==null?0:ls.last,lm==null?0:lm.last);
+            long r=Math.max(rs==null?0:rs.last,rm==null?0:rm.last);
+            int newest=Long.compare(r,l);
+            return newest!=0?newest:left.compareTo(right);
+        });
+        return order;
     }
     private Map<String,Preview> scan(String providerUri,boolean mms,long since,long until)throws Exception {
         Map<String,Preview> result=new HashMap<>();
-        String[] fields=mms?new String[]{"thread_id","date","sub"}:
-                            new String[]{"thread_id","date","body"};
+        String[] fields=mms?
+                new String[]{"_id","thread_id","date","sub"}:
+                new String[]{"thread_id","date","body","address"};
         long threshold=mms?since/1000:since;
         String selection=since==0?null:"date >= ?";
         String[] args=since==0?null:new String[]{Long.toString(threshold)};
@@ -163,11 +236,16 @@ public final class UsbControlProvider extends ContentProvider {
                 Preview item=result.computeIfAbsent(thread,key->new Preview());
                 item.count++;
                 long time=Long.parseLong(timestamp)*(mms?1000:1);
+                if(mms) {
+                    sampleMmsAddresses(val(c,"_id"),item);
+                } else {
+                    addAddress(item,val(c,"address"));
+                }
                 if(time>=item.last){
                     item.last=time;
                     String raw=val(c,mms?"sub":"body");
-                    String text=raw==null || raw.trim().isEmpty()?
-                            (mms?"MMS (attachment or message)":"SMS (empty body)"):raw;
+                    String text=(raw==null || raw.trim().isEmpty())?
+                            (mms?mmsTextPreview(val(c,"_id")):"SMS (empty body)"):raw;
                     item.snippet=text.length()>100?text.substring(0,100):text;
                 }
             }
@@ -183,9 +261,32 @@ public final class UsbControlProvider extends ContentProvider {
                 Collections.emptyMap();
         Map<String,Preview> mmsFound=mms?scan("content://mms",true,range.start,range.end):
                 Collections.emptyMap();
-        List<ConversationIndex.ThreadInfo> all=
-            new ConversationIndex(context(),context().checkSelfPermission(
-                Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED).list();
+        ConversationIndex resolver=new ConversationIndex(context(),
+                context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
+                    PackageManager.PERMISSION_GRANTED);
+        // The Telephony Threads provider can repeat or omit thread-index rows.
+        // Use the observed SMS/MMS source provider records as the catalog index.
+        // Canonical thread recipients are a supplementary participant source.
+        Map<String,LinkedHashSet<String>> canonical=new LinkedHashMap<>();
+        boolean indexUnavailable=false;
+        try {
+            for(ConversationIndex.ThreadInfo info:resolver.list()){
+                String id=Long.toString(info.id);
+                if(!smsFound.containsKey(id) && !mmsFound.containsKey(id))continue;
+                LinkedHashSet<String> names=canonical.computeIfAbsent(id,key->new LinkedHashSet<>());
+                for(String address:info.addresses){
+                    if(usableAddress(address) && names.size()<MAX_PREVIEW_PARTICIPANTS)
+                        names.add(address);
+                }
+            }
+        }catch(Exception exception){
+            // Do not discard independently observed SMS/MMS threads just because
+            // the OEM's combined thread index is unavailable.
+            indexUnavailable=true;
+        }
+        List<String> observed=orderedObservedThreads(smsFound,mmsFound);
+        if(observed.size()>ConversationIndex.MAX_THREADS)
+            throw new IOException("More than 1000 matching SMS/MMS threads. Narrow date range.");
         JSONObject obj=new JSONObject();
         obj.put("schema","neverklear.usb_catalog.v1");
         obj.put("device_model",android.os.Build.MODEL);
@@ -195,12 +296,14 @@ public final class UsbControlProvider extends ContentProvider {
         obj.put("start_utc",range.start>0?Instant.ofEpochMilli(range.start).toString():JSONObject.NULL);
         obj.put("end_exclusive_utc",range.end>0?Instant.ofEpochMilli(range.end).toString():JSONObject.NULL);
         obj.put("sms",sms);obj.put("mms",mms);
-        obj.put("limitations","SMS/MMS Telephony provider only; RCS-only chats unavailable. Counts reflect readable source provider records; not proof of completeness.");
+        obj.put("limitations","SMS/MMS Telephony provider only; RCS-only chats unavailable. Counts reflect readable source provider records; not proof of completeness. Participant addresses may be incomplete or unresolved.");
+        obj.put("thread_index_unavailable",indexUnavailable);
+        obj.put("thread_index_policy","Deduplicated source-provider thread IDs with optional combined-thread canonical recipient references");
         JSONArray threads=new JSONArray();
-        for(ConversationIndex.ThreadInfo item:all){
-            String id=Long.toString(item.id);
+        int missingParticipantThreads=0;
+        int mmsAddressLookupFailures=0;
+        for(String id:observed){
             Preview a=smsFound.get(id),b=mmsFound.get(id);
-            if(a==null&&b==null)continue;
             JSONObject data=new JSONObject();
             data.put("thread_id",id);
             data.put("sms_count",a==null?0:a.count);
@@ -208,16 +311,29 @@ public final class UsbControlProvider extends ContentProvider {
             data.put("last_utc",Instant.ofEpochMilli(Math.max(
                     a==null?0:a.last,b==null?0:b.last)).toString());
             data.put("preview",a!=null&&(b==null||a.last>=b.last)?a.snippet:b.snippet);
+            LinkedHashSet<String> addresses=new LinkedHashSet<>();
+            if(canonical.containsKey(id))addresses.addAll(canonical.get(id));
+            if(a!=null)addresses.addAll(a.addresses);
+            if(b!=null)addresses.addAll(b.addresses);
             JSONArray people=new JSONArray();
-            for(String address:item.addresses){
+            int count=0;
+            for(String address:addresses){
+                if(count>=MAX_PREVIEW_PARTICIPANTS)break;
                 JSONObject person=new JSONObject();
                 person.put("address",address);
-                String name=item.labels.get(address);
+                String name=resolver.contactName(address);
                 person.put("name",name==null?JSONObject.NULL:name);
                 people.put(person);
+                count++;
             }
+            if(people.length()==0)missingParticipantThreads++;
+            if(b!=null)mmsAddressLookupFailures+=b.lookupFailures;
             data.put("participants",people);
+            data.put("participant_sources","Observed SMS address / bounded MMS address rows / optional thread recipients");
             threads.put(data);
+        }
+        obj.put("threads_without_resolved_participant_addresses",missingParticipantThreads);
+        obj.put("mms_preview_address_lookup_failures",mmsAddressLookupFailures);
         }
         obj.put("conversations",threads);
         byte[] bytes=obj.toString().getBytes(StandardCharsets.UTF_8);
@@ -250,16 +366,35 @@ public final class UsbControlProvider extends ContentProvider {
             if(!chosen.add(Long.parseLong(id)))
                 throw new IllegalArgumentException("Repeated thread ID");
         }
-        Map<String,String> labels=new LinkedHashMap<>();
+        Bounds range=bounds(options,days);
+        // Revalidate chosen IDs from the actual message providers within the
+        // selected date/source scope. The combined thread index alone may omit
+        // legitimate SMS/MMS threads on OEM/Android versions.
+        Map<String,Preview> smsFound=sms?scan("content://sms",false,range.start,range.end):
+                Collections.emptyMap();
+        Map<String,Preview> mmsFound=mms?scan("content://mms",true,range.start,range.end):
+                Collections.emptyMap();
         Set<Long> present=new LinkedHashSet<>();
-        for(ConversationIndex.ThreadInfo t:new ConversationIndex(context(),
-                context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
-                    PackageManager.PERMISSION_GRANTED).list()){
-            present.add(t.id);
-            if(chosen.contains(t.id))labels.putAll(t.labels);
-        }
+        for(String id:orderedObservedThreads(smsFound,mmsFound))
+            present.add(Long.parseLong(id));
         if(!present.containsAll(chosen))
-            throw new IllegalArgumentException("Selected conversations are no longer present on device");
+            throw new IllegalArgumentException("Selected conversation has no accessible messages in the chosen scope");
+        ConversationIndex resolver=new ConversationIndex(context(),
+                context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
+                    PackageManager.PERMISSION_GRANTED);
+        Map<String,String> labels=new LinkedHashMap<>();
+        for(Long id:chosen){
+            Preview a=smsFound.get(Long.toString(id));
+            Preview b=mmsFound.get(Long.toString(id));
+            if(a!=null)for(String address:a.addresses){
+                String name=resolver.contactName(address);
+                if(name!=null)labels.put(address,name);
+            }
+            if(b!=null)for(String address:b.addresses){
+                String name=resolver.contactName(address);
+                if(name!=null)labels.put(address,name);
+            }
+        }
         Job job;
         synchronized(LOCK){
             if(current!=null&&"running".equals(current.status))
@@ -267,7 +402,6 @@ public final class UsbControlProvider extends ContentProvider {
             job=new Job(UUID.randomUUID().toString());
             current=job;
         }
-        Bounds range=bounds(options,days);
         final AcquisitionScope scope=new AcquisitionScope(days,media,System.currentTimeMillis(),
                 chosen,labels,options.has("start_ms")?range.start:0,range.end);
         final String authorizationTime=Instant.now().toString();
