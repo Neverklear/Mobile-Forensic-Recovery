@@ -20,6 +20,12 @@ import android.widget.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends ComponentActivity {
+    private CheckBox consent, sms, mms;
+    private Button start, cancel, permission;
+    private TextView status;
+    private boolean running, pending;
+    private AtomicBoolean cancelled = new AtomicBoolean(false);
+    private boolean chosenSms, chosenMms;
     private static final String KEY_PENDING = "picker_pending";
     private static final String KEY_SMS = "picker_sms";
     private static final String KEY_MMS = "picker_mms";
@@ -31,13 +37,7 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> documentLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result ->
                     handleDocumentResult(result.getResultCode(),result.getData()));
-    private CheckBox consent, sms, mms;
-    private Button start, cancel, permission;
-    private TextView status;
     private ProgressBar progress;
-    private boolean running, pending;
-    private AtomicBoolean cancelled = new AtomicBoolean(false);
-    private boolean chosenSms, chosenMms;
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
