@@ -13,6 +13,7 @@ from adb_bridge import (list_devices, discover_exports, pull_verified, sha256_fi
                         default_import_folder, destination_for_export)
 from attachments import export_attachment
 from rcs_import import import_rcs
+from planner_ui import launch_planner
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -561,6 +562,8 @@ def main():
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll_saved_report)
     opener=ttk.Button(bar,text="Open & verify SMS/MMS ZIP",command=open_file);opener.pack(side="left")
+    ttk.Button(bar,text="Plan selective acquisition",command=lambda:launch_planner(
+        root,connected_serial.get(),local_case_dir.get())).pack(side="left",padx=8)
     rcs_opener=ttk.Button(bar,text="Import external RCS JSON",command=open_external_rcs)
     rcs_opener.pack(side="left",padx=8)
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
