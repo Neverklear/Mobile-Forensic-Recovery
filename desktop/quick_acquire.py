@@ -35,6 +35,8 @@ def main():
     from_date=tk.StringVar()
     through_date=tk.StringVar()
     loaded_scope=None
+    loaded_serial=None
+    loaded_case=None
     sms=tk.BooleanVar(value=True)
     mms=tk.BooleanVar(value=True)
     media=tk.BooleanVar(value=False)
@@ -359,7 +361,7 @@ def main():
             emit("rcs_access_changed",(phone,allow,before,after))
         background(work)
     def load_catalog():
-        nonlocal loaded_scope
+        nonlocal loaded_scope,loaded_serial,loaded_case
         try:
             value=serial_required()
             chosen_range=range_scope()
@@ -372,6 +374,8 @@ def main():
             messagebox.showerror("Scope error",str(exc));return
         selected.clear();display_rows()
         loaded_scope=None
+        loaded_serial=None
+        loaded_case=None
         status.set("Reading selected-date SMS/MMS catalog and saved contact references directly from the phone...")
         def work():
             usb_bridge.call(value,"ping")
@@ -401,6 +405,8 @@ def main():
             if not loaded_catalog:
                 raise ValueError("Load conversations first")
             value=serial_required()
+            if value!=loaded_serial or case.get()!=loaded_case:
+                raise ValueError("Phone or case changed; reload conversations before acquiring")
             ids=sorted(selected,key=int)
             chosen_range=range_scope()
             if loaded_scope!=(chosen_range,sms.get(),mms.get()):
@@ -507,7 +513,7 @@ def main():
             emit("pdf",(destination,digest))
         background(worker)
     def poll():
-        nonlocal loaded_catalog,working,current_job,loaded_scope
+        nonlocal loaded_catalog,working,current_job,loaded_scope,loaded_serial,loaded_case
         while True:
             try:kind,value=events.get_nowait()
             except queue.Empty:break
@@ -559,6 +565,8 @@ def main():
             elif kind=="catalog":
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
+                loaded_serial=value[4]
+                loaded_case=case.get()
                 restricted_probe_cache[value[4]]=value[3]
                 selected.clear();display_rows()
                 reconciliation=loaded_catalog.get("catalog_normalization",{})
