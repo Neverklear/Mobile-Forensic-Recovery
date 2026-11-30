@@ -329,6 +329,7 @@ def main():
         if working:return
         working=True
         load_button.configure(state="disabled")
+        load_contact_button.configure(state="disabled")
         start_button.configure(state="disabled")
         def runner():
             try:task()
@@ -394,15 +395,31 @@ def main():
             after=restricted_rcs.set_access(phone,allow)
             emit("rcs_access_changed",(phone,allow,before,after))
         background(work)
-    def load_catalog():
+    def load_phone_contacts():
+        """Independent entry point: phone address book only, no SMS/MMS catalog."""
+        try:
+            value=serial_required()
+            range_scope()  # Validate dates before offering contact selection.
+        except Exception as exc:
+            messagebox.showerror("Contact search",str(exc));return
+        status.set("Loading the phone's contacts only. No message conversations requested.")
+        def work():
+            usb_bridge.call(value,"ping")
+            data,sha=usb_bridge.contacts(value)
+            emit("phone_contacts",(data["contacts"],value))
+        background(work)
+
+    def load_catalog(contact_id=None,contact_name=None):
         nonlocal loaded_catalog,loaded_scope,loaded_serial,loaded_case
+        nonlocal loaded_contact_id,loaded_contact_name
         try:
             value=serial_required()
             chosen_range=range_scope()
             sms_enabled=sms.get()
             mms_enabled=mms.get()
             opts=usb_bridge.options(sms=sms_enabled,mms=mms_enabled,
-                        media=media.get(),case=case.get(),**chosen_range)
+                        media=media.get(),case=case.get(),
+                        contact_id=contact_id,**chosen_range)
             destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Scope error",str(exc));return
@@ -415,7 +432,13 @@ def main():
         loaded_scope=None
         loaded_serial=None
         loaded_case=None
-        status.set("Reading selected-date SMS/MMS catalog and saved contact references directly from the phone...")
+        loaded_contact_id=None
+        loaded_contact_name=None
+        source_label.set("Loading matching contact conversations..." if contact_id
+                         else "Loading full conversation catalog...")
+        status.set("Reading only selected contact's conversation metadata on the phone..."
+                   if contact_id else
+                   "Loading all accessible conversation metadata from the phone...")
         def work():
             usb_bridge.call(value,"ping")
             state=restricted_rcs.probe(value)
@@ -435,7 +458,8 @@ def main():
             dest=destination_folder/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
-            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled),state,value,opts["case"]))
+            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled),
+                            state,value,opts["case"],contact_id,contact_name))
         background(work)
     def acquire():
         try:
@@ -451,9 +475,13 @@ def main():
                 raise ValueError("The date or message source selection changed; reload conversations first")
             choice=acquire_mode.get()
             plan=acquisition_plan(choice,loaded_catalog,selected)
+            if choice=="contact" and not loaded_contact_id:
+                raise ValueError("Choose a phone contact first; no contact-specific conversation was loaded")
             config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
                     media=media.get(),threads=plan["threads"],
-                    all_threads=plan["all_threads"],case=case.get(),**chosen_range)
+                    all_threads=plan["all_threads"],case=case.get(),
+                    contact_id=loaded_contact_id if choice=="contact" else None,
+                    **chosen_range)
             destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Cannot acquire",str(exc));return
@@ -559,12 +587,21 @@ def main():
         background(worker)
     def poll():
         nonlocal loaded_catalog,working,current_job,loaded_scope,loaded_serial,loaded_case
+        nonlocal loaded_contact_id,loaded_contact_name
         while True:
             try:kind,value=events.get_nowait()
             except queue.Empty:break
             if kind=="idle":
                 working=False;load_button.configure(state="normal")
+                load_contact_button.configure(state="normal")
                 start_button.configure(state="normal")
+            elif kind=="phone_contacts":
+                rows,origin=value
+                if origin!=serial.get():
+                    status.set("Phone changed. Discarding the contact directory.")
+                else:
+                    status.set(f"Received {len(rows)} phone contacts only. Select one to load its conversations.")
+                    show_phone_contacts(rows,origin)
             elif kind=="devices":
                 device.configure(values=value)
                 if len(value)==1:serial.set(value[0])
@@ -608,8 +645,11 @@ def main():
                 loaded_scope=None
                 loaded_serial=None
                 loaded_case=None
+                loaded_contact_id=None
+                loaded_contact_name=None
                 selected.clear()
                 authorization.set(False)
+                source_label.set("RCS permissions changed. Load ALL or ONE contact again.")
                 display_rows()
                 rcs_status.set("RCS provider access: "+
                     ("enabled" if after["explicitly_allowed"] else "OS default"))
@@ -621,8 +661,14 @@ def main():
                 loaded_scope=value[2]
                 loaded_serial=value[4]
                 loaded_case=value[5]
+                loaded_contact_id=value[6]
+                loaded_contact_name=value[7]
                 restricted_probe_cache[value[4]]=value[3]
-                selected.clear();display_rows()
+                set_acquisition_mode("contact" if loaded_contact_id else "all",
+                                     loaded_contact_name)
+                if loaded_contact_id:
+                    selected.update(row["thread_id"] for row in loaded_catalog["conversations"])
+                display_rows()
                 reconciliation=loaded_catalog.get("catalog_normalization",{})
                 duplicates=reconciliation.get("duplicate_source_thread_rows",0)
                 warning=(f" Reconciled {duplicates} repeated provider row(s); original catalog SHA-256 retained."
@@ -631,7 +677,9 @@ def main():
                     warning+=" Provider preview counts disagreed; verify actual exported records."
                 rcs_access="enabled" if value[3].get("explicitly_allowed") else "not enabled"
                 rcs_status.set("RCS provider access: "+rcs_access)
-                status.set(f"{len(loaded_catalog['conversations'])} unique conversations in selected scope."
+                status.set((f"{len(loaded_catalog['conversations'])} matching conversations loaded for the chosen contact."
+                            if loaded_contact_id else
+                            f"{len(loaded_catalog['conversations'])} unique conversations loaded.")
                            +warning+f" Restricted-message access {rcs_access}. "
                            "SMS/MMS and accessible RCS-like rows may appear; individual transport and completeness unverified.")
             elif kind=="job":current_job=value
