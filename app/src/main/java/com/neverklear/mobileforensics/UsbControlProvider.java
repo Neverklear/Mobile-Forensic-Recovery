@@ -354,11 +354,16 @@ public final class UsbControlProvider extends ContentProvider {
             throw new IllegalArgumentException("Select valid SMS/MMS sources");
         String caseId=options.optString("case","USB-LAB");
         if(!CaseReference.valid(caseId))throw new IllegalArgumentException("Invalid case ID");
+        // Only an explicit all_threads=true request may omit selected IDs.
+        // A missing/empty selection without this flag must fail closed.
+        boolean allThreads=flag(options,"all_threads",false);
         JSONArray raw=options.optJSONArray("threads");
-        if(raw==null||raw.length()<1||raw.length()>50)
-            throw new IllegalArgumentException("Select 1 to 50 conversations");
+        if(allThreads && raw!=null && raw.length()!=0)
+            throw new IllegalArgumentException("Full scope cannot include selected thread IDs");
+        if(!allThreads && (raw==null || raw.length()<1 || raw.length()>50))
+            throw new IllegalArgumentException("Select 1 to 50 conversations, or explicitly choose all");
         Set<Long> chosen=new LinkedHashSet<>();
-        for(int i=0;i<raw.length();i++){
+        if(!allThreads)for(int i=0;i<raw.length();i++){
             String id=raw.optString(i,"");
             if(!id.matches("[1-9][0-9]{0,17}"))
                 throw new IllegalArgumentException("Invalid thread ID");
@@ -376,6 +381,10 @@ public final class UsbControlProvider extends ContentProvider {
         Set<Long> present=new LinkedHashSet<>();
         for(String id:orderedObservedThreads(smsFound,mmsFound))
             present.add(Long.parseLong(id));
+        if(allThreads && present.isEmpty())
+            throw new IllegalArgumentException("No accessible conversations in the chosen date/source scope");
+        if(allThreads && present.size()>ConversationIndex.MAX_THREADS)
+            throw new IllegalArgumentException("Too many conversations; narrow date range");
         if(!present.containsAll(chosen))
             throw new IllegalArgumentException("Selected conversation has no accessible messages in the chosen scope");
         ConversationIndex resolver=new ConversationIndex(context(),
