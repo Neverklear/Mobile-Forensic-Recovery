@@ -390,18 +390,21 @@ public final class UsbControlProvider extends ContentProvider {
         boolean sms=flag(options,"sms",true),mms=flag(options,"mms",true);
         if(!sms&&!mms)throw new IllegalArgumentException("Select SMS or MMS");
         Bounds range=bounds(options,days);
-        Map<String,Preview> smsFound=sms?scan("content://sms",false,range.start,range.end):
-                Collections.emptyMap();
-        Map<String,Preview> mmsFound=mms?scan("content://mms",true,range.start,range.end):
-                Collections.emptyMap();
         ConversationIndex resolver=new ConversationIndex(context(),
                 context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
                     PackageManager.PERMISSION_GRANTED);
         String contactId=options.has("contact_id")?options.optString("contact_id",""):null;
         Set<String> contactMatches=contactId==null?null:
-                threadsForContact(contactId,smsFound,mmsFound,resolver);
+                discoverContactThreads(contactId,sms,mms,range,resolver);
         if(contactMatches!=null && contactMatches.isEmpty())
             throw new IllegalArgumentException("No accessible conversations for this contact in the chosen dates");
+        // Contact-only acquisition never builds previews for other threads.
+        Map<String,Preview> smsFound=sms?
+                scan("content://sms",false,range.start,range.end,contactMatches):
+                Collections.emptyMap();
+        Map<String,Preview> mmsFound=mms?
+                scan("content://mms",true,range.start,range.end,contactMatches):
+                Collections.emptyMap();
         // The Telephony Threads provider can repeat or omit thread-index rows.
         // Use the observed SMS/MMS source provider records as the catalog index.
         // Canonical thread recipients are a supplementary participant source.
@@ -518,12 +521,20 @@ public final class UsbControlProvider extends ContentProvider {
                 throw new IllegalArgumentException("Repeated thread ID");
         }
         Bounds range=bounds(options,days);
-        // Revalidate chosen IDs from the actual message providers within the
-        // selected date/source scope. The combined thread index alone may omit
-        // legitimate SMS/MMS threads on OEM/Android versions.
-        Map<String,Preview> smsFound=sms?scan("content://sms",false,range.start,range.end):
+        ConversationIndex resolver=new ConversationIndex(context(),
+                context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
+                    PackageManager.PERMISSION_GRANTED);
+        Set<String> contactMatches=contactId==null?null:
+                discoverContactThreads(contactId,sms,mms,range,resolver);
+        if(contactMatches!=null && contactMatches.isEmpty())
+            throw new IllegalArgumentException("No contact conversations in this date range");
+        // Contact-only acquisition queries message bodies only for the
+        // selected person's resolved threads; never all threads.
+        Map<String,Preview> smsFound=sms?
+                scan("content://sms",false,range.start,range.end,contactMatches):
                 Collections.emptyMap();
-        Map<String,Preview> mmsFound=mms?scan("content://mms",true,range.start,range.end):
+        Map<String,Preview> mmsFound=mms?
+                scan("content://mms",true,range.start,range.end,contactMatches):
                 Collections.emptyMap();
         Set<Long> present=new LinkedHashSet<>();
         for(String id:orderedObservedThreads(smsFound,mmsFound))
@@ -534,13 +545,9 @@ public final class UsbControlProvider extends ContentProvider {
             throw new IllegalArgumentException("Too many conversations; narrow date range");
         if(!present.containsAll(chosen))
             throw new IllegalArgumentException("Selected conversation has no accessible messages in the chosen scope");
-        ConversationIndex resolver=new ConversationIndex(context(),
-                context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
-                    PackageManager.PERMISSION_GRANTED);
-        if(contactId!=null) {
-            Set<String> contactThreads=threadsForContact(contactId,smsFound,mmsFound,resolver);
+        if(contactMatches!=null) {
             for(Long id:chosen) {
-                if(!contactThreads.contains(Long.toString(id)))
+                if(!contactMatches.contains(Long.toString(id)))
                     throw new IllegalArgumentException(
                         "Conversation no longer belongs to the selected contact; reload contact");
             }
