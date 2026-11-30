@@ -334,7 +334,6 @@ public final class UsbControlProvider extends ContentProvider {
         }
         obj.put("threads_without_resolved_participant_addresses",missingParticipantThreads);
         obj.put("mms_preview_address_lookup_failures",mmsAddressLookupFailures);
-        }
         obj.put("conversations",threads);
         byte[] bytes=obj.toString().getBytes(StandardCharsets.UTF_8);
         if(bytes.length>MAX_CATALOG_BYTES)throw new IOException("Catalog too large");
