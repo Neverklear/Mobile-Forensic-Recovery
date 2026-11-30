@@ -46,7 +46,7 @@ def call(serial,method,data=None,adb=None,runner=subprocess.run):
         raise RuntimeError(str(payload.get("error","Phone rejected request"))[:400])
     return payload
 def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
-            start_ms=None,end_ms=None):
+            start_ms=None,end_ms=None,all_threads=False):
     if type(days)!=int or days not in (0,7,30,90,365):
         raise ValueError("Invalid date window")
     if type(sms)!=bool or type(mms)!=bool or not(sms or mms):
@@ -55,6 +55,10 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
         raise ValueError("MMS media requires MMS selection")
     if not isinstance(case,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}",case) or ".." in case:
         raise ValueError("Invalid case reference")
+    if type(all_threads) is not bool:
+        raise ValueError("Choose a valid acquisition scope")
+    if all_threads and threads is not None:
+        raise ValueError("All conversations and selected thread IDs are mutually exclusive")
     if threads is not None:
         if not isinstance(threads,(tuple,list)) or not 1<=len(threads)<=50:
             raise ValueError("Select 1–50 conversations")
@@ -62,7 +66,7 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
             raise ValueError("Invalid conversation ID")
         if len(set(threads))!=len(threads):raise ValueError("Duplicate conversations")
     result={"days":days,"sms":sms,"mms":mms,"media":media,
-            "threads":list(threads or []),"case":case}
+            "threads":list(threads or []),"all_threads":all_threads,"case":case}
     if start_ms is not None or end_ms is not None:
         if (type(start_ms)!=int or type(end_ms)!=int or
                 start_ms<=0 or end_ms<=start_ms or end_ms>253402300799999):
