@@ -155,30 +155,27 @@ The main desktop screen now includes **Open paired browser**, **Capture opened c
 Neverklear's **Load conversations and contacts** now checks the Android 17 restricted-message AppOp on the USB-connected phone. The first time it detects Android 17 and an unconfirmed grant, it offers a one-time explicit custodian approval. If approved, ADB sets `READ_RESTRICTED_MESSAGES allow` for our existing app, then loads the same date-scoped native SMS/MMS provider catalog. This can reveal previously hidden encrypted RCS rows stored by Google Messages as restricted provider records. No Google web pairing, browser, new APK, default SMS role switch, or new file handoff. The **RCS access** button permits optional enable/revoke; revoke restores the platform default. The PDF and UI label provider rows as MMS/RCS-possible without claiming independently verified per-message transport or completeness. See `docs/ANDROID17-RESTRICTED-RCS.md`. The previous Google Messages web prototype is retained as research-only source files and removed from the standard UI/dependency install.
 
 
-## Acquisition mode selector: all conversations or a specific contact
+## Two independent USB acquisition entry points (contacts-first)
 
-The Windows USB screen now offers three explicit acquisition modes after loading a date-scoped catalog:
+After selecting the phone and a preset or exact date range, choose ONE of two buttons:
 
-- **All conversations in date range** (default): acquire all currently accessible SMS/MMS and provider-exposed RCS-like message threads within the chosen preset or custom local dates. Search still filters the visible table, but does **not** narrow this full scope. A confirmation displays the number of catalog conversations before a full request.
-- **Only a specific contact**: click **Choose contact(s)…** and select one or more saved name/phone-number entries. Only matching threads are included, up to 50; the complete selected thread is exported, including other participants when present. Saved labels do not authenticate identity, and separate phone numbers for a person must be selected explicitly.
-- **Manual conversation selection**: double-click individual conversation rows or use **Select first 50 visible**. Only checked threads are acquired.
+- **Load ALL conversations:** Requests the date-scoped full conversation catalog and displays every accessible thread. **Acquire ALL conversations** requests all provider-readable records in scope. The optional manual-selection control is available only *after* loading all, for targeted individual thread work.
+- **Load ONE contact's conversations:** First calls the Android companion's `contacts` USB command, which reads **phonebook contact names and telephone numbers only**. It does **not** request the full message catalog. Search for a contact by name or number and choose one. The phone then resolves that contact's message thread IDs using lightweight recipient/date metadata and queries only those threads for message previews and counts. Only the matched catalog is sent to the PC. **Acquire ONLY selected contact** exports only that contact's matching threads for the exact same date scope. This path uses an explicit phone contact ID, independently revalidated during export; it cannot fall back to all conversations.
 
-The phone's own number can appear among MMS participants: multiple provider-observed addresses do not prove a group conversation. The UI no longer marks every two-address row as GROUP or shows misleading group warning dialogs.
+Matching uses exact normalized phone numbers (including NANP +1 formatting), not fuzzy last-seven-digit suffixes. It can miss messages whose telephone-number metadata is absent or inconsistent. One contact can map to several thread IDs; a full selected thread may include other people in group chats. Records outside the accessible Android Telephony provider, including some private RCS history, cannot be promised. Never treat phonebook labels as independently verified identities.
 
-**Compatibility:** The full-conversation mode requires the updated Android debug companion, because the phone previously accepted only 1–50 explicit thread IDs. `all_threads=true` is a separate explicit USB command; missing selections in contact/manual mode cannot trigger a full acquisition. The PDF, SHA-256 verification, and RCS permission workflow are unchanged. Inaccessible provider records remain inaccessible; this is not a private Google Messages database extractor.
-
-Windows PowerShell from the repository root:
+**The updated Android debug APK is required** for the contacts-first USB command. To install and test from Windows PowerShell in the repository root:
 
 ```powershell
 git fetch origin
 git switch development/logical-export
 git pull --ff-only origin development/logical-export
 python -m pip install -r .\desktop\requirements.txt
-python -m unittest discover -s .\desktop -p 'test_*.py'
+python -m unittest discover -s .\desktop -p "test_*.py"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Android.ps1
 adb devices -l
 adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 .\Launch-Neverklear.cmd
 ```
 
-See `LOGS/BUILD LOGS/064-all-or-contact-acquisition.md` and `LOGS/ERRORS/063-contact-picker-scope-and-group-misclassification.md` for implementation notes and current testing limitations.
+Regrant READ_CONTACTS on the phone and enable its trusted desktop USB switch if needed. The contact choice is made before any message catalog loads. Do not acquire real evidence until the Android build, test suite and a physical Pixel test confirm correct selection, hash integrity and PDF scope. See `LOGS/BUILD LOGS/065-contacts-first-acquisition.md`.

@@ -426,6 +426,9 @@ public final class UsbControlProvider extends ContentProvider {
             indexUnavailable=true;
         }
         List<String> observed=orderedObservedThreads(smsFound,mmsFound);
+        if(contactId!=null && observed.isEmpty())
+            throw new IllegalArgumentException(
+                "No accessible messages for this contact in the chosen date range");
         if(observed.size()>ConversationIndex.MAX_THREADS)
             throw new IOException("More than 1000 matching SMS/MMS threads. Narrow date range.");
         JSONObject obj=new JSONObject();
@@ -442,7 +445,7 @@ public final class UsbControlProvider extends ContentProvider {
             obj.put("contact_id",contactId);
             obj.put("limitations_contact","Contact matches were resolved on the handset from its phonebook. SMS/MMS provider visibility, canonical recipient mapping and fallback MMS addresses can be incomplete or ambiguous.");
         }
-        obj.put("limitations","SMS/MMS Telephony provider only; RCS-only chats unavailable. Counts reflect readable source provider records; not proof of completeness. Participant addresses may be incomplete or unresolved.");
+        obj.put("limitations","Accessible SMS/MMS and possible RCS-like Telephony provider rows only. Google Messages private or unsynced data may remain unavailable. Counts and contact identities are not proof of completeness.");
         obj.put("thread_index_unavailable",indexUnavailable);
         obj.put("thread_index_policy","Deduplicated source-provider thread IDs with optional combined-thread canonical recipient references");
         JSONArray threads=new JSONArray();
