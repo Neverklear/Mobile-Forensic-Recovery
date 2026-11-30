@@ -1,0 +1,3 @@
+# AndroidX Activity Results — 2026-11-30
+
+Migrated UI permission and local document picker callbacks away from old requestCode APIs to AndroidX Activity Result contracts. Added stable 1.13.0 dependency; preserved Android SDK compile/target 37, Gradle 9.3.1, JDK 17 and existing on-device consent safeguards. Added saved state for pending picker and source checkboxes; the app still requires explicit present consent after a process restart. No other source selection or export semantics changed. Java compile/review CI and physical test pending; Gradle plugin warning attribution pending from earlier diagnostic build.

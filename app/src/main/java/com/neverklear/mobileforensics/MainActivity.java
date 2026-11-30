@@ -1,7 +1,9 @@
 package com.neverklear.mobileforensics;
 
 import android.Manifest;
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -14,8 +16,18 @@ import android.view.WindowManager;
 import android.widget.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class MainActivity extends Activity {
-    private static final int PERMISSION = 11, DESTINATION = 12;
+public final class MainActivity extends ComponentActivity {
+    private static final String KEY_PENDING = "picker_pending";
+    private static final String KEY_SMS = "picker_sms";
+    private static final String KEY_MMS = "picker_mms";
+    private final ActivityResultLauncher<String> messagePermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                if(status != null) status.setText(hasAccess() ? "Message access granted by Android." :
+                        "Access denied or restricted by installer/device policy. No acquisition attempted. Use an owner-authorized export from the messaging app instead.");
+            });
+    private final ActivityResultLauncher<Intent> documentLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result ->
+                    handleDocumentResult(result.getResultCode(),result.getData()));
     private CheckBox consent, sms, mms;
     private Button start, cancel, permission;
     private TextView status;
@@ -26,6 +38,11 @@ public final class MainActivity extends Activity {
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(state != null) {
+            pending=state.getBoolean(KEY_PENDING,false);
+            chosenSms=state.getBoolean(KEY_SMS,false);
+            chosenMms=state.getBoolean(KEY_MMS,false);
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -56,7 +73,7 @@ public final class MainActivity extends Activity {
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
             if (hasAccess()) { status.setText("Message access granted by Android."); return; }
-            requestPermissions(new String[]{Manifest.permission.READ_SMS},PERMISSION);
+            messagePermissionLauncher.launch(Manifest.permission.READ_SMS);
         }); root.addView(permission);
         start = new Button(this); start.setText("Choose local export destination"); root.addView(start);
         cancel = new Button(this); cancel.setText("Cancel acquisition"); cancel.setEnabled(false); root.addView(cancel);
@@ -66,10 +83,11 @@ public final class MainActivity extends Activity {
         cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g) {
-        super.onRequestPermissionsResult(r,p,g);
-        if(r==PERMISSION) status.setText(hasAccess() ? "Message access granted by Android." :
-                "Access denied or restricted by installer/device policy. No acquisition attempted. Use an owner-authorized export from the messaging app instead.");
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean(KEY_PENDING,pending);
+        state.putBoolean(KEY_SMS,chosenSms);
+        state.putBoolean(KEY_MMS,chosenMms);
+        super.onSaveInstanceState(state);
     }
     private void choose() {
         if(running || pending) return;
@@ -84,13 +102,12 @@ public final class MainActivity extends Activity {
                             .setType("application/zip").putExtra(Intent.EXTRA_LOCAL_ONLY,true)
                             .putExtra(Intent.EXTRA_TITLE,"neverklear-evidence-"+System.currentTimeMillis()+".zip");
                     pending=true;
-                    try { startActivityForResult(i,DESTINATION); }
+                    try { documentLauncher.launch(i); }
                     catch (RuntimeException ex) { pending=false; status.setText("Local document picker unavailable."); }
                 }).show();
     }
-    @Override protected void onActivityResult(int r,int result,Intent data) {
-        super.onActivityResult(r,result,data);
-        if(r!=DESTINATION || !pending) return;
+    private void handleDocumentResult(int result,Intent data) {
+        if(!pending) return;
         pending=false;
         if(result!=RESULT_OK || data==null || data.getData()==null) { status.setText("No destination chosen."); return; }
         Uri uri=data.getData();

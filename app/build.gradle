@@ -21,3 +21,8 @@ android {
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:deprecation']
 }
+
+// AndroidX Activity Result API replaces deprecated request/result callbacks.
+dependencies {
+    implementation 'androidx.activity:activity:1.13.0'
+}

@@ -1,0 +1,5 @@
+# Legacy Android activity/permission callback migration — 2026-11-30
+
+Review found MainActivity used startActivityForResult/onActivityResult and requestPermissions/onRequestPermissionsResult. These APIs are replaced with lifecycle-aware AndroidX Activity Result contracts (official reference: https://developer.android.com/training/basics/intents/result). Java compilation had emitted a generic deprecated API note. Diagnostic commit f1e77f409f05e489a2b281eb79bb5b87996531ff enabled -Xlint:deprecation for exact call-site attribution; results to be appended.
+
+Correction: switch to androidx.activity.ComponentActivity (stable AndroidX Activity 1.13.0), register RequestPermission and StartActivityForResult launchers unconditionally in stable order, preserve ACTION_CREATE_DOCUMENT / EXTRA_LOCAL_ONLY and existing provider authority restrictions, persist pending picker/source intent state, recheck visible consent and permission before acquisition. No SMS role changes, extra permissions, or covert extraction. CI compilation and physical device runtime validation pending. A successful build is not end-to-end validation.
