@@ -18,6 +18,7 @@ from viewer import verify
 from pdf_report import export_pdf
 from rcs_import import import_rcs
 import restricted_rcs
+from contact_selection import contact_index,matching_contacts,selected_contact_threads
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -147,8 +148,89 @@ def main():
         count.set(f"{len(selected)} selected • {len(loaded_catalog.get('conversations',[]))} available")
     table.bind("<Double-1>",toggle)
     table.bind("<Return>",toggle)
+    def choose_by_contact():
+        index=contact_index(loaded_catalog)
+        if not index:
+            messagebox.showinfo("No matched contacts",
+                "No contact-number references were found in the current date-scoped catalog. "
+                "Grant Contacts permission on the phone if names are missing, then reload.",
+                parent=window)
+            return
+        dialog=tk.Toplevel(window)
+        dialog.title("Select contacts · current date range")
+        dialog.geometry("760x525")
+        dialog.transient(window)
+        dialog.grab_set()
+        ttk.Label(dialog,text="Choose saved contacts or numbers from the loaded conversation catalog.",
+                  font=("TkDefaultFont",11,"bold")).pack(anchor="w",padx=12,pady=(12,4))
+        ttk.Label(dialog,text="Names are device-provided labels, not verified identities. "
+                  "Same-name/different-number entries are kept separate.",
+                  wraplength=730).pack(anchor="w",padx=12)
+        term=tk.StringVar()
+        search_row=ttk.Frame(dialog);search_row.pack(fill="x",padx=12,pady=8)
+        ttk.Label(search_row,text="Find contact").pack(side="left")
+        ttk.Entry(search_row,textvariable=term).pack(side="left",fill="x",expand=True,padx=8)
+        inner=ttk.Frame(dialog);inner.pack(fill="both",expand=True,padx=12)
+        choices=tk.Listbox(inner,selectmode="extended",exportselection=False)
+        scrollbar=ttk.Scrollbar(inner,orient="vertical",command=choices.yview)
+        choices.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right",fill="y")
+        choices.pack(side="left",fill="both",expand=True)
+        shown=[]
+        checked=set()
+        def remember(_=None):
+            # Extended Listbox selection is local to the filtered view;
+            # preserve explicitly selected entries across search changes.
+            checked.difference_update(shown)
+            checked.update(shown[i] for i in choices.curselection())
+        def refresh(*_):
+            nonlocal shown
+            previous=set(shown)
+            current={shown[i] for i in choices.curselection()}
+            checked.difference_update(previous)
+            checked.update(current)
+            visible=matching_contacts(index,term.get())
+            # Use object identity so duplicate display labels stay distinct.
+            locations={id(row):i for i,row in enumerate(index)}
+            shown=[locations[id(row)] for row in visible]
+            choices.delete(0,"end")
+            for position,row in zip(shown,visible):
+                suffix=" · GROUP" if row["group_threads"] else ""
+                choices.insert("end",f'{row["name"]}  |  {row["address"]}  '
+                              f'|  {len(row["threads"])} thread(s){suffix}')
+                if position in checked:
+                    choices.selection_set(choices.size()-1)
+        term.trace_add("write",refresh)
+        refresh()
+        def apply():
+            remember()
+            try:
+                ids,group_ids=selected_contact_threads(index,sorted(checked))
+                existing=set(selected)
+                if len(existing.union(ids))>50:
+                    raise ValueError("Combined selection exceeds 50 conversations. Clear existing selection first.")
+            except ValueError as exc:
+                messagebox.showerror("Contact selection",str(exc),parent=dialog)
+                return
+            if group_ids and not messagebox.askyesno(
+                "Group conversation scope",
+                f"{len(group_ids)} matched conversation(s) include multiple participants. "
+                "Selecting a group thread collects the entire thread, including messages "
+                "from other participants. Include these group conversations?",
+                default="no",parent=dialog):
+                return
+            selected.update(ids)
+            display_rows()
+            status.set(f"Selected {len(ids)} conversation(s) by contact/number "
+                       "within the loaded date range. Review selections before acquisition.")
+            dialog.destroy()
+        bottom_row=ttk.Frame(dialog);bottom_row.pack(fill="x",padx=12,pady=12)
+        ttk.Button(bottom_row,text="Add matching conversations",command=apply).pack(side="right")
+        ttk.Button(bottom_row,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
+        ttk.Label(bottom_row,text="Ctrl/Shift-click to choose multiple entries.").pack(side="left")
     actions=ttk.Frame(browser);actions.pack(fill="x")
     ttk.Label(actions,text="Double-click a conversation to select or deselect.").pack(side="left")
+    ttk.Button(actions,text="Select by contact…",command=choose_by_contact).pack(side="left",padx=12)
     ttk.Button(actions,text="Clear selection",
                command=lambda:(selected.clear(),display_rows())).pack(side="right")
     ttk.Button(actions,text="Select first 50",
