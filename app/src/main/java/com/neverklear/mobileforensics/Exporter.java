@@ -93,8 +93,20 @@ final class Exporter {
         try {
             return query(uri,scope.selection(),scope.args(isMms));
         } catch(IllegalArgumentException ex) {
-            // OEM providers may reject SQL filters. Retain correctness by checking
-            // each returned timestamp ourselves; record the compatibility fallback.
+            if(scope.scopedToThreads()) {
+                // Fail CLOSED on providers that cannot enforce thread filtering.
+                // Date-only SQL may be rejected; retry only the SAME selected IDs.
+                if(scope.sinceMillis!=0) {
+                    try {
+                        Cursor filtered=query(uri,scope.threadSelection(),scope.threadArgs());
+                        issue(source+"_date_filter_fallback");
+                        return filtered;
+                    } catch(IllegalArgumentException unsupported) {
+                        throw new IOException("Android provider rejected selected conversation filter",unsupported);
+                    }
+                }
+                throw new IOException("Android provider rejected selected conversation filter",ex);
+            }
             issue(source+"_date_filter_fallback");
             return query(uri,null,null);
         }
@@ -127,6 +139,7 @@ final class Exporter {
             schema(c,SMS,"sms");
             while(c.moveToNext()){
                 check();
+                if(!scope.includeThread(value(c,"thread_id")))continue;
                 String date=value(c,"date");
                 if(!scope.include(date,false)) {
                     if(date==null || !date.matches("[0-9]+")) issue("sms_invalid_date_omitted");
@@ -195,6 +208,7 @@ final class Exporter {
             schema(c,MMS,"mms");
             while(c.moveToNext()){
                 check();
+                if(!scope.includeThread(value(c,"thread_id")))continue;
                 String date=value(c,"date");
                 if(!scope.include(date,true)) {
                     if(date==null || !date.matches("[0-9]+")) issue("mms_invalid_date_omitted");
@@ -248,6 +262,13 @@ final class Exporter {
                 manifest.put("sms_requested",includeSms);manifest.put("mms_requested",includeMms);
                 manifest.put("scope_description",scope.description());
                 manifest.put("scope_recent_days",scope.recentDays);
+                org.json.JSONArray selectedThreads=new org.json.JSONArray();
+                for(Long id:scope.threadIds)selectedThreads.put(id);
+                manifest.put("scope_thread_ids",selectedThreads);
+                manifest.put("scope_conversation_filter_applied",scope.scopedToThreads());
+                manifest.put("contact_labels_origin",scope.contactLabels.isEmpty()?
+                        "none":"optional_on_device_phone_lookup_not_identity_verified");
+                manifest.put("contact_labels",new JSONObject(scope.contactLabels));
                 manifest.put("scope_since_device_utc",scope.sinceUtc()==null?
                         JSONObject.NULL:scope.sinceUtc());
                 manifest.put("scope_since_device_unix_ms",scope.sinceMillis==0?

@@ -22,6 +22,13 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends ComponentActivity {
     private CheckBox consent, sms, mms, mmsBinary;
@@ -29,7 +36,11 @@ public final class MainActivity extends ComponentActivity {
     private static final int[] RECENT_DAYS={7,30,90,365,0};
     private int chosenDays=30;
     private boolean chosenMmsBinary;
-    private Button start, cancel, permission;
+    private Button start, cancel, permission, findConversations, clearConversations, contactPermission;
+    private TextView conversationScopeLabel;
+    private final Set<Long> selectedThreads=new LinkedHashSet<>();
+    private final Map<String,String> selectedContactLabels=new LinkedHashMap<>();
+    private boolean scanningConversations;
     private TextView status;
     private EditText caseReference;
     private boolean running, pending;
@@ -68,6 +79,12 @@ public final class MainActivity extends ComponentActivity {
             new ActivityResultContracts.RequestPermission(), granted -> {
                 if(status != null) status.setText(hasAccess() ? "Message access granted by Android." :
                         "Access denied or restricted by installer/device policy. No acquisition attempted. Use an owner-authorized export from the messaging app instead.");
+            });
+    private final ActivityResultLauncher<String> contactsPermissionLauncher=registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                if(status!=null)status.setText(hasContactAccess()?
+                        "Contact labels permitted; tap Select conversations to refresh names. Only selected participant labels are exported.":
+                        "Contact access denied. Conversation IDs and raw numbers remain available.");
             });
     private final ActivityResultLauncher<Intent> documentLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result ->
@@ -136,6 +153,34 @@ public final class MainActivity extends ComponentActivity {
         mmsBinary.setEnabled(false);
         mms.setOnCheckedChangeListener((button,checked)->mmsBinary.setEnabled(checked && !running));
         root.addView(mmsBinary);
+        TextView scopeTitle=new TextView(this);
+        scopeTitle.setText("Conversation scope (SMS/MMS only; RCS-only chats may be absent)");
+        scopeTitle.setTextSize(17);root.addView(scopeTitle);
+        conversationScopeLabel=new TextView(this);
+        conversationScopeLabel.setText("All accessible SMS/MMS conversations — select a subset to avoid unrelated messages.");
+        root.addView(conversationScopeLabel);
+        findConversations=new Button(this);
+        findConversations.setText("Select conversations / contacts");
+        findConversations.setOnClickListener(v -> scanConversations());
+        root.addView(findConversations);
+        clearConversations=new Button(this);
+        clearConversations.setText("Reset to all accessible conversations");
+        clearConversations.setOnClickListener(v -> {
+            selectedThreads.clear();selectedContactLabels.clear();
+            conversationScopeLabel.setText("All accessible SMS/MMS conversations.");
+        });
+        root.addView(clearConversations);
+        contactPermission=new Button(this);
+        contactPermission.setText("Enable saved contact names (optional)");
+        contactPermission.setOnClickListener(v -> {
+            if(!consent.isChecked()){status.setText("Confirm authorization first.");return;}
+            if(hasContactAccess()) {
+                status.setText("Contact lookup already allowed. Scan conversations to display saved names.");
+            } else {
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS);
+            }
+        });
+        root.addView(contactPermission);
         permission = new Button(this); permission.setText("Request message access");
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
@@ -150,6 +195,74 @@ public final class MainActivity extends ComponentActivity {
         cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
+    private boolean hasContactAccess() { return checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED; }
+
+    private void scanConversations() {
+        if(running || pending || scanningConversations)return;
+        if(!consent.isChecked() || !hasAccess()) {
+            status.setText("Confirm authorization and grant Android message access before listing conversations.");
+            return;
+        }
+        scanningConversations=true;findConversations.setEnabled(false);
+        status.setText("Listing SMS/MMS conversations and optional saved contact labels. No messages are exported yet.");
+        final boolean contacts=hasContactAccess();
+        new Thread(()->{
+            List<ConversationIndex.ThreadInfo> found;
+            Exception failure=null;
+            try { found=new ConversationIndex(getApplicationContext(),contacts).list(); }
+            catch(Exception ex){found=Collections.emptyList();failure=ex;}
+            final List<ConversationIndex.ThreadInfo> rows=found;
+            final Exception issue=failure;
+            runOnUiThread(()->{
+                scanningConversations=false;
+                if(isDestroyed())return;
+                findConversations.setEnabled(!running);
+                if(issue!=null) {
+                    status.setText("Conversation index unavailable ("+issue.getClass().getSimpleName()+
+                            "). No scope changed; check Android SMS provider access.");
+                    return;
+                }
+                if(rows.isEmpty()) {
+                    status.setText("No accessible SMS/MMS conversations found in the thread provider. RCS-only messages are not covered.");
+                    return;
+                }
+                chooseConversations(rows);
+            });
+        },"conversation-index").start();
+    }
+
+    private void chooseConversations(List<ConversationIndex.ThreadInfo> rows) {
+        String[] labels=new String[rows.size()];
+        boolean[] checked=new boolean[rows.size()];
+        for(int i=0;i<rows.size();i++) {
+            labels[i]=rows.get(i).display;
+            checked[i]=selectedThreads.contains(rows.get(i).id);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Select up to 50 SMS/MMS conversations")
+                .setMultiChoiceItems(labels,checked,(dialog,which,isChecked)->checked[which]=isChecked)
+                .setNegativeButton("Cancel",null)
+                .setNeutralButton("All conversations",(dialog,which)->{
+                    selectedThreads.clear();selectedContactLabels.clear();
+                    conversationScopeLabel.setText("All accessible SMS/MMS conversations.");
+                })
+                .setPositiveButton("Apply selection",(dialog,which)->{
+                    Set<Long> chosen=new LinkedHashSet<>();
+                    Map<String,String> names=new LinkedHashMap<>();
+                    for(int i=0;i<rows.size();i++)if(checked[i]) {
+                        chosen.add(rows.get(i).id);
+                        names.putAll(rows.get(i).labels);
+                    }
+                    if(chosen.isEmpty() || chosen.size()>50 || names.size()>200) {
+                        status.setText("Choose 1–50 conversations (and at most 200 contact labels), or use All conversations. Previous selection preserved.");
+                        return;
+                    }
+                    selectedThreads.clear();selectedThreads.addAll(chosen);
+                    selectedContactLabels.clear();selectedContactLabels.putAll(names);
+                    conversationScopeLabel.setText(chosen.size()+" selected conversation(s). Only these thread IDs will be queried and exported.");
+                    status.setText("Selected "+chosen.size()+" conversations. Contact-name annotations: "+names.size()+".");
+                }).show();
+    }
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean(KEY_PENDING,pending);
         state.putBoolean(KEY_SMS,chosenSms);
@@ -168,6 +281,8 @@ public final class MainActivity extends ComponentActivity {
         chosenMmsBinary=chosenMms && mmsBinary.isChecked();
         new AlertDialog.Builder(this).setTitle("Confirm scoped export")
                 .setMessage("Date scope: "+(chosenDays==0?"all accessible history":"last "+chosenDays+" days")+
+                        "\nConversations: "+(selectedThreads.isEmpty()?
+                                "all accessible SMS/MMS":selectedThreads.size()+" selected only")+
                         "\nSMS: "+chosenSms+"; MMS: "+chosenMms+
                         "; MMS binary payloads: "+chosenMmsBinary+
                         "\nOnly these records will be exported; omissions are deliberate and recorded in the manifest. The ZIP is NOT encrypted. No complete-device recovery is claimed.")
@@ -195,11 +310,14 @@ public final class MainActivity extends ComponentActivity {
         running=true; cancelled=new AtomicBoolean(false);
         final AtomicBoolean token=cancelled;
         final boolean s=chosenSms,m=chosenMms;
-        final AcquisitionScope acquisitionScope=new AcquisitionScope(chosenDays,chosenMmsBinary,System.currentTimeMillis());
+        final AcquisitionScope acquisitionScope=new AcquisitionScope(chosenDays,chosenMmsBinary,
+                System.currentTimeMillis(),new LinkedHashSet<>(selectedThreads),
+                new LinkedHashMap<>(selectedContactLabels));
         final String caseId=caseReference.getText().toString().trim();
         final String acknowledgedUtc=Instant.now().toString();
         start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
         dateWindow.setEnabled(false); mmsBinary.setEnabled(false);
+        findConversations.setEnabled(false);clearConversations.setEnabled(false);contactPermission.setEnabled(false);
         caseReference.setEnabled(false);
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -222,6 +340,8 @@ public final class MainActivity extends ComponentActivity {
                 running=false; start.setEnabled(true); consent.setEnabled(true); consent.setChecked(false);
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
                 dateWindow.setEnabled(true); mmsBinary.setEnabled(mms.isChecked());
+                findConversations.setEnabled(true);clearConversations.setEnabled(true);
+                contactPermission.setEnabled(true);
                 caseReference.setEnabled(true);
                 cancel.setEnabled(false); progress.setVisibility(View.GONE);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
