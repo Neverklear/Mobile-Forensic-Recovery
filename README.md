@@ -42,3 +42,7 @@ Each new acquisition requires an operator-supplied case/ticket ID and a visible 
 ## High-volume reports and workstation transfer log
 
 Full and filtered HTML reports are written incrementally by a background worker. The viewer verifies that the source ZIP still matches the previously verified whole-file SHA-256 both before and after writing. Reports use new-file-only writes; failures require quarantining any partially created derived file. An authorized USB transfer also generates a separate local JSON transfer record with workstation time, selected device serial, explicit source path and verified digests. These logs are case records, not cryptographic signatures or proof of legal authority.
+
+## Export one verified MMS attachment
+
+The desktop viewer lists available raw MMS binary parts from a fully verified archive. Choose a part and save it as a **new** derived file. The utility rechecks the original ZIP digest, verifies the selected part against its manifest SHA-256 and atomically publishes the output without overwriting another file. Failed files are left with a partial/quarantine suffix; they are not considered evidence. It does not decode MMS media in place or assert that every attachment is accessible through Android's provider. Keep the original ZIP unchanged.

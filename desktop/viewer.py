@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
 from contact_labels import load_labels, annotations
 from adb_bridge import list_devices, pull_verified, sha256_file
+from attachments import export_attachment
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -243,6 +244,7 @@ def main():
     thread=tk.StringVar()
     connected_serial=tk.StringVar()
     remote_zip=tk.StringVar(value="/sdcard/Download/neverklear-evidence.zip")
+    selected_part=tk.StringVar()
     usb_approved=tk.BooleanVar(value=False)
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
     bar=ttk.Frame(root);bar.pack(fill="x",padx=16)
@@ -294,6 +296,10 @@ def main():
         else:
             m,r,h,external_verified,source_path=outcome
             state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path)
+            part_entries=sorted(k for k in m.get("entry_sha256",{}) if k.endswith(".bin"))
+            part_selector.configure(values=part_entries)
+            selected_part.set(part_entries[0] if len(part_entries)==1 else "")
+            part_button.config(state="normal" if part_entries else "disabled")
             apply_filters();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
@@ -302,7 +308,7 @@ def main():
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid SHA-256","Enter exactly 64 hexadecimal characters or leave blank.")
             return
-        state.clear();save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
+        state.clear();part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[]);save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
             try:results.put((*verify(p,exp or None),bool(exp),p))
@@ -351,6 +357,7 @@ def main():
             messagebox.showerror("Destination exists","Select a new path; evidence files are never overwritten.")
             return
         state.clear();render()
+        part_button.config(state="disabled");selected_part.set("");part_selector.configure(values=[])
         save.config(state="disabled");save_filtered.config(state="disabled")
         label_button.config(state="disabled");clear_button.config(state="disabled")
         opener.config(state="disabled");usb_pull.config(state="disabled")
@@ -374,6 +381,39 @@ def main():
             messagebox.showerror("Contact labels rejected",type(ex).__name__)
     def clear_labels():
         state.pop("labels",None);state.pop("label_digest",None);apply_filters()
+    attachment_results=queue.Queue()
+    def poll_attachment():
+        try: outcome=attachment_results.get_nowait()
+        except queue.Empty:
+            root.after(100,poll_attachment)
+            return
+        part_button.config(state="normal")
+        if isinstance(outcome,Exception):
+            status.set("Attachment not published. Inspect quarantined partial file, if any.")
+            messagebox.showerror("Attachment export failed",type(outcome).__name__+": "+str(outcome))
+        else:
+            status.set("Verified derived attachment saved • SHA-256: "+outcome)
+
+    def save_selected_part():
+        if not state:return
+        part=selected_part.get()
+        hashes=state["manifest"].get("entry_sha256",{})
+        if not part or part not in hashes or not part.endswith(".bin"):
+            messagebox.showerror("Attachment required","Select an explicitly verified MMS binary entry.")
+            return
+        dst=filedialog.asksaveasfilename(defaultextension=".bin",filetypes=[("Raw verified attachment","*.bin")])
+        if not dst:return
+        archive=state["source_path"]
+        root_digest=state["digest"]
+        entry_digest=hashes[part]
+        part_button.config(state="disabled")
+        status.set("Extracting selected attachment with source and entry hash verification...")
+        def worker():
+            try: attachment_results.put(export_attachment(archive,part,dst,root_digest,entry_digest))
+            except Exception as exc: attachment_results.put(exc)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll_attachment)
+
     report_results=queue.Queue()
     def poll_saved_report():
         try: result=report_results.get_nowait()
@@ -417,6 +457,12 @@ def main():
     label_bar=ttk.Frame(root);label_bar.pack(fill="x",padx=16)
     label_button=ttk.Button(label_bar,text="Load contact labels CSV",command=choose_labels,state="disabled");label_button.pack(side="left")
     clear_button=ttk.Button(label_bar,text="Clear labels",command=clear_labels,state="disabled");clear_button.pack(side="left",padx=8)
+    attachment_bar=ttk.Frame(root);attachment_bar.pack(fill="x",padx=16,pady=4)
+    ttk.Label(attachment_bar,text="MMS attachment").pack(side="left")
+    part_selector=ttk.Combobox(attachment_bar,textvariable=selected_part,state="readonly",width=52,values=[])
+    part_selector.pack(side="left",fill="x",expand=True,padx=8)
+    part_button=ttk.Button(attachment_bar,text="Save verified attachment",command=save_selected_part,state="disabled")
+    part_button.pack(side="left")
     usb=ttk.LabelFrame(root,text="USB / ADB — authorized export transfer only",padding=8)
     usb.pack(fill="x",padx=16,pady=6)
     usbrow=ttk.Frame(usb);usbrow.pack(fill="x")

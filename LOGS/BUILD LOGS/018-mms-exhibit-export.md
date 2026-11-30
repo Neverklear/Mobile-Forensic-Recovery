@@ -1,0 +1,3 @@
+# 2026-11-30 — safe derived MMS attachment export
+
+Static finding: viewer listed MMS parts but had no mechanism to save an authorized, validated derived media exhibit. Added a dedicated binary-only export path with source archive SHA-256 check before/after extraction, per-entry digest and CRC verification via ZipFile, size and decompression-ratio guards, atomic new-file publication, and quarantine of failed partials. GUI exposes an explicit selected MMS part and background save. Four synthetic tests cover successful export, no overwrite, bad source digest, invalid path, and part mismatch. Physical/OEM tests pending.
