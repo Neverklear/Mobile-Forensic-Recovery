@@ -9,7 +9,8 @@ import re
 def contact_index(catalog):
     """Return one unambiguous entry per *observed address*.
 
-    Group labels are computed from distinct addresses, not provider row counts.
+    A multi-address source row does not establish group membership; only
+    explicitly confirmed group metadata may produce a group label.
     Conflicting saved names for the same address are exposed, never picked at
     random. Different phone numbers are never merged on display name alone.
     """
