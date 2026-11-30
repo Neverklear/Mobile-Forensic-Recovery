@@ -125,3 +125,7 @@ The desktop now has a debug-ADB client in `desktop/usb_bridge.py` that reads per
 ## Default simple desktop workflow
 
 `python desktop/viewer.py` now opens one screen: Detect phone; choose 7/30/90/365 days/all history and SMS/MMS/media; Load conversations/contact names; double-click to select threads; Acquire selected; verify the phone ZIP automatically; Export to PDF. The first time, on Android grant SMS/Contacts and check **Allow trusted USB desktop acquisition**; revoke that switch when done. No catalog/request files or Android output picker involved. The old evidence review UI remains available at `python desktop/viewer.py --classic`. The private USB bridge requires an installed debuggable APK and does not extract RCS-only messages.
+
+## Exact date-range acquisition
+
+The streamlined desktop now accepts optional precise **From/Through** local dates in YYYY-MM-DD. If both are supplied, it converts their boundaries to inclusive start/exclusive next-day UTC epoch milliseconds and sends the identical bounds for phone catalog and selected-message acquisition; if blank, the 7/30/90/365 days/all presets apply. Android enforces provider SQL bounds when supported and independently verifies every exported SMS millisecond/MMS second timestamp. The archive manifest records exact UTC boundaries, and the desktop refuses to acquire with a changed scope unless the catalog is refreshed. PC and phone timezones/clocks are not independently attested.

@@ -96,7 +96,7 @@ final class Exporter {
             if(scope.scopedToThreads()) {
                 // Fail CLOSED on providers that cannot enforce thread filtering.
                 // Date-only SQL may be rejected; retry only the SAME selected IDs.
-                if(scope.sinceMillis!=0) {
+                if(scope.sinceMillis!=0 || scope.untilMillis!=0) {
                     try {
                         Cursor filtered=query(uri,scope.threadSelection(),scope.threadArgs());
                         issue(source+"_date_filter_fallback");
@@ -284,6 +284,12 @@ final class Exporter {
                 manifest.put("contact_labels",new JSONObject(scope.contactLabels));
                 manifest.put("scope_since_device_utc",scope.sinceUtc()==null?
                         JSONObject.NULL:scope.sinceUtc());
+                manifest.put("scope_custom_date_range",scope.customDateRange);
+                manifest.put("scope_until_exclusive_utc",scope.untilUtc()==null?
+                        JSONObject.NULL:scope.untilUtc());
+                manifest.put("scope_date_bound_basis",scope.customDateRange?
+                        "explicit UTC boundaries supplied by authorized desktop":
+                        "device clock for recent-day cutoff");
                 manifest.put("scope_since_device_unix_ms",scope.sinceMillis==0?
                         JSONObject.NULL:scope.sinceMillis);
                 manifest.put("mms_binary_payloads_requested",includeMms && scope.includeMmsBinary);

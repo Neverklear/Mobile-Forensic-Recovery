@@ -15,6 +15,8 @@ final class AcquisitionScope {
     final int recentDays; // 0 = all accessible dates
     final boolean includeMmsBinary;
     final long sinceMillis;
+    final long untilMillis;
+    final boolean customDateRange;
     final Set<Long> threadIds; // Empty = all accessible SMS/MMS threads
     final Map<String,String> contactLabels; // Optional, only selected participants
 
@@ -24,6 +26,11 @@ final class AcquisitionScope {
     }
     AcquisitionScope(int recentDays,boolean includeMmsBinary,long deviceNowMillis,
                      Set<Long> threads,Map<String,String> labels) {
+        this(recentDays,includeMmsBinary,deviceNowMillis,threads,labels,0,0);
+    }
+    AcquisitionScope(int recentDays,boolean includeMmsBinary,long deviceNowMillis,
+                     Set<Long> threads,Map<String,String> labels,
+                     long customStartMs,long customEndExclusiveMs) {
         if(recentDays!=0 && recentDays!=7 && recentDays!=30 &&
                 recentDays!=90 && recentDays!=365) {
             throw new IllegalArgumentException("Unrecognized date window");
@@ -38,8 +45,13 @@ final class AcquisitionScope {
         }
         this.recentDays=recentDays;
         this.includeMmsBinary=includeMmsBinary;
-        this.sinceMillis=recentDays==0?0:Math.subtractExact(deviceNowMillis,
-                recentDays*86400000L);
+        customDateRange=customStartMs!=0 || customEndExclusiveMs!=0;
+        if(customDateRange && (customStartMs<=0 || customEndExclusiveMs<=customStartMs ||
+                customEndExclusiveMs>253402300799999L))
+            throw new IllegalArgumentException("Invalid custom UTC date bounds");
+        this.sinceMillis=customDateRange?customStartMs:recentDays==0?0:
+                Math.subtractExact(deviceNowMillis,recentDays*86400000L);
+        this.untilMillis=customDateRange?customEndExclusiveMs:0;
         threadIds=Collections.unmodifiableSet(checked);
         if(labels==null || labels.size()>200)
             throw new IllegalArgumentException("Too many contact labels");
@@ -61,9 +73,11 @@ final class AcquisitionScope {
     }
     String selection() {
         String threads=threadSelection();
-        String date=sinceMillis==0?null:"date >= ?";
-        if(threads==null)return date;
-        return date==null?threads:threads+" AND "+date;
+        List<String> conditions=new ArrayList<>();
+        if(threads!=null)conditions.add(threads);
+        if(sinceMillis!=0)conditions.add("date >= ?");
+        if(untilMillis!=0)conditions.add("date < ?");
+        return conditions.isEmpty()?null:String.join(" AND ",conditions);
     }
     String[] args(boolean mms) {
         List<String> args=new ArrayList<>();
@@ -71,6 +85,10 @@ final class AcquisitionScope {
         if(sinceMillis!=0) {
             long cutoff=mms?Math.floorDiv(sinceMillis,1000L):sinceMillis;
             args.add(Long.toString(cutoff));
+        }
+        if(untilMillis!=0) {
+            long bound=mms?Math.floorDiv(untilMillis+999L,1000L):untilMillis;
+            args.add(Long.toString(bound));
         }
         return args.isEmpty()?null:args.toArray(new String[0]);
     }
@@ -87,20 +105,24 @@ final class AcquisitionScope {
         catch(NumberFormatException ex){return false;}
     }
     boolean include(String rawDate,boolean mms) {
-        if(sinceMillis==0) return true;
+        if(sinceMillis==0 && untilMillis==0)return true;
         if(rawDate==null) return false;
         try {
             long timestamp=Long.parseLong(rawDate);
             if(timestamp<0) return false;
-            if(mms) return timestamp>=Math.floorDiv(sinceMillis,1000L);
-            return timestamp>=sinceMillis;
+            if(mms) return (sinceMillis==0 || timestamp>=Math.floorDiv(sinceMillis,1000L))
+                    && (untilMillis==0 || timestamp<Math.floorDiv(untilMillis+999L,1000L));
+            return (sinceMillis==0 || timestamp>=sinceMillis)
+                    && (untilMillis==0 || timestamp<untilMillis);
         } catch(NumberFormatException ex) {
             return false;
         }
     }
     String sinceUtc() { return sinceMillis==0?null:Instant.ofEpochMilli(sinceMillis).toString(); }
+    String untilUtc() { return untilMillis==0?null:Instant.ofEpochMilli(untilMillis).toString(); }
     String description() {
-        String when=recentDays==0?"All accessible message dates":
+        String when=customDateRange?"UTC range ["+sinceUtc()+", "+untilUtc()+")":
+                recentDays==0?"All accessible message dates":
                 "Last "+recentDays+" days relative to device clock";
         return when+(scopedToThreads()?" • "+threadIds.size()+" selected conversation(s)":
                 " • all accessible SMS/MMS conversations");

@@ -96,25 +96,51 @@ public final class UsbControlProvider extends ContentProvider {
         int index=c.getColumnIndex(name);
         return index<0||c.isNull(index)?null:c.getString(index);
     }
-    private static boolean recent(String raw,long threshold,boolean mms) {
-        if(threshold==0)return true;
+    private static class Bounds {
+        final long start,end;
+        Bounds(long start,long end){this.start=start;this.end=end;}
+    }
+    private static Bounds bounds(JSONObject options,int days) {
+        boolean hasStart=options.has("start_ms"),hasEnd=options.has("end_ms");
+        if(hasStart!=hasEnd)throw new IllegalArgumentException("Both custom date bounds required");
+        if(hasStart) {
+            if(!(options.opt("start_ms") instanceof Number) ||
+               !(options.opt("end_ms") instanceof Number))
+                throw new IllegalArgumentException("Date bounds must be integer milliseconds");
+            long start=options.optLong("start_ms"),end=options.optLong("end_ms");
+            if(start<=0 || end<=start || end>253402300799999L)
+                throw new IllegalArgumentException("Invalid inclusive date range");
+            return new Bounds(start,end);
+        }
+        return new Bounds(cutoff(days,System.currentTimeMillis()),0);
+    }
+    private static boolean recent(String raw,long threshold,long until,boolean mms) {
+        if(threshold==0 && until==0)return true;
         if(raw==null)return false;
         try {
             long stamp=Long.parseLong(raw);
-            return stamp>=(mms?threshold/1000:threshold);
+            long lower=mms?threshold/1000:threshold;
+            long upper=mms?(until==0?0:(until+999)/1000):until;
+            return stamp>=lower && (upper==0 || stamp<upper);
         }catch(NumberFormatException error){return false;}
     }
     private static class Preview {
         long count,last;
         String snippet="";
     }
-    private Map<String,Preview> scan(String providerUri,boolean mms,long since)throws Exception {
+    private Map<String,Preview> scan(String providerUri,boolean mms,long since,long until)throws Exception {
         Map<String,Preview> result=new HashMap<>();
         String[] fields=mms?new String[]{"thread_id","date","sub"}:
                             new String[]{"thread_id","date","body"};
         long threshold=mms?since/1000:since;
         String selection=since==0?null:"date >= ?";
         String[] args=since==0?null:new String[]{Long.toString(threshold)};
+        if(until>0) {
+            selection=(selection==null?"":selection+" AND ")+"date < ?";
+            long end=mms?(until+999)/1000:until;
+            args=since==0?new String[]{Long.toString(end)}:
+                    new String[]{Long.toString(threshold),Long.toString(end)};
+        }
         Cursor cursor;
         try {
             cursor=context().getContentResolver().query(Uri.parse(providerUri),fields,
@@ -133,7 +159,7 @@ public final class UsbControlProvider extends ContentProvider {
                 String thread=val(c,"thread_id");
                 String timestamp=val(c,"date");
                 if(thread==null || !thread.matches("[1-9][0-9]{0,17}") ||
-                   !recent(timestamp,since,mms))continue;
+                   !recent(timestamp,since,until,mms))continue;
                 Preview item=result.computeIfAbsent(thread,key->new Preview());
                 item.count++;
                 long time=Long.parseLong(timestamp)*(mms?1000:1);
@@ -152,9 +178,11 @@ public final class UsbControlProvider extends ContentProvider {
         int days=days(options);
         boolean sms=flag(options,"sms",true),mms=flag(options,"mms",true);
         if(!sms&&!mms)throw new IllegalArgumentException("Select SMS or MMS");
-        long cutoff=cutoff(days,System.currentTimeMillis());
-        Map<String,Preview> smsFound=sms?scan("content://sms",false,cutoff):Collections.emptyMap();
-        Map<String,Preview> mmsFound=mms?scan("content://mms",true,cutoff):Collections.emptyMap();
+        Bounds range=bounds(options,days);
+        Map<String,Preview> smsFound=sms?scan("content://sms",false,range.start,range.end):
+                Collections.emptyMap();
+        Map<String,Preview> mmsFound=mms?scan("content://mms",true,range.start,range.end):
+                Collections.emptyMap();
         List<ConversationIndex.ThreadInfo> all=
             new ConversationIndex(context(),context().checkSelfPermission(
                 Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED).list();
@@ -164,6 +192,8 @@ public final class UsbControlProvider extends ContentProvider {
         obj.put("android_api",android.os.Build.VERSION.SDK_INT);
         obj.put("generated_device_utc",Instant.now().toString());
         obj.put("days",days);
+        obj.put("start_utc",range.start>0?Instant.ofEpochMilli(range.start).toString():JSONObject.NULL);
+        obj.put("end_exclusive_utc",range.end>0?Instant.ofEpochMilli(range.end).toString():JSONObject.NULL);
         obj.put("sms",sms);obj.put("mms",mms);
         obj.put("limitations","SMS/MMS Telephony provider only; RCS-only chats unavailable. Counts reflect readable source provider records; not proof of completeness.");
         JSONArray threads=new JSONArray();
@@ -237,7 +267,9 @@ public final class UsbControlProvider extends ContentProvider {
             job=new Job(UUID.randomUUID().toString());
             current=job;
         }
-        final AcquisitionScope scope=new AcquisitionScope(days,media,System.currentTimeMillis(),chosen,labels);
+        Bounds range=bounds(options,days);
+        final AcquisitionScope scope=new AcquisitionScope(days,media,System.currentTimeMillis(),
+                chosen,labels,options.has("start_ms")?range.start:0,range.end);
         final String authorizationTime=Instant.now().toString();
         final File out=new File(workspace(),"evidence-"+job.id+".zip");
         new Thread(()->{

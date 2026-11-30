@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog,messagebox,ttk
 import uuid
-from datetime import datetime,timezone
+from datetime import datetime,timezone,date,timedelta
 
 import usb_bridge
 from adb_bridge import default_import_folder
@@ -29,6 +29,9 @@ def main():
     serial=tk.StringVar()
     case=tk.StringVar(value="LAB-USB")
     days=tk.StringVar(value="Last 7 days")
+    from_date=tk.StringVar()
+    through_date=tk.StringVar()
+    loaded_scope=None
     sms=tk.BooleanVar(value=True)
     mms=tk.BooleanVar(value=True)
     media=tk.BooleanVar(value=False)
@@ -72,6 +75,12 @@ def main():
     load_button=ttk.Button(line,text="Load conversations and contacts",
                            command=lambda:load_catalog())
     load_button.pack(side="right")
+    exact=ttk.Frame(scope);exact.pack(fill="x",pady=(7,0))
+    ttk.Label(exact,text="Or exact local dates — From (YYYY-MM-DD)").pack(side="left")
+    ttk.Entry(exact,textvariable=from_date,width=13).pack(side="left",padx=(6,12))
+    ttk.Label(exact,text="Through (YYYY-MM-DD)").pack(side="left")
+    ttk.Entry(exact,textvariable=through_date,width=13).pack(side="left",padx=6)
+    ttk.Label(exact,text="Leave both blank to use the preset; inclusive dates use this PC's time zone.").pack(side="left",padx=12)
     browser=ttk.LabelFrame(window,text="3  ·  Choose conversations to acquire",padding=8)
     browser.pack(fill="both",expand=True,padx=16,pady=5)
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
@@ -214,14 +223,32 @@ def main():
             if process.returncode:raise RuntimeError(process.stderr or process.stdout)
             status.set("Phone companion opened. Grant SMS/Contacts permissions and enable the trusted USB desktop switch once, if needed.")
         except Exception as exc:messagebox.showerror("Phone companion",str(exc))
+    def range_scope():
+        start_text=from_date.get().strip();end_text=through_date.get().strip()
+        if bool(start_text)!=bool(end_text):
+            raise ValueError("Enter both exact From and Through dates, or leave both blank")
+        if start_text:
+            try:
+                beginning=date.fromisoformat(start_text)
+                ending=date.fromisoformat(end_text)
+            except ValueError as exc:
+                raise ValueError("Dates must be YYYY-MM-DD") from exc
+            if ending<beginning:raise ValueError("Through date must not precede From date")
+            start=int(datetime.combine(beginning,datetime.min.time()).astimezone().timestamp()*1000)
+            exclusive=int(datetime.combine(ending+timedelta(days=1),datetime.min.time()).astimezone().timestamp()*1000)
+            return {"days":0,"start_ms":start,"end_ms":exclusive}
+        return {"days":DAYS[days.get()]}
     def load_catalog():
+        nonlocal loaded_scope
         try:
             value=serial_required()
-            opts=usb_bridge.options(days=DAYS[days.get()],sms=sms.get(),
-                        mms=mms.get(),media=media.get(),case=case.get())
+            chosen_range=range_scope()
+            opts=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+                        media=media.get(),case=case.get(),**chosen_range)
         except Exception as exc:
             messagebox.showerror("Scope error",str(exc));return
         selected.clear();display_rows()
+        loaded_scope=None
         status.set("Reading selected-date SMS/MMS catalog and saved contact references directly from the phone...")
         def work():
             usb_bridge.call(value,"ping")
@@ -229,7 +256,7 @@ def main():
             dest=folder()/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
-            emit("catalog",(result,digest))
+            emit("catalog",(result,digest,(chosen_range,sms.get(),mms.get())))
         background(work)
     def acquire():
         try:
@@ -239,8 +266,12 @@ def main():
                 raise ValueError("Load conversations first")
             value=serial_required()
             ids=sorted(selected,key=int)
-            config=usb_bridge.options(DAYS[days.get()],sms.get(),mms.get(),
-                                     media.get(),ids,case.get())
+            chosen_range=range_scope()
+            if loaded_scope!=(chosen_range,sms.get(),mms.get()):
+                raise ValueError("The date or message source selection changed; reload conversations first")
+            config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+                                     media=media.get(),threads=ids,case=case.get(),
+                                     **chosen_range)
             known={r["thread_id"] for r in loaded_catalog["conversations"]}
             if not set(ids).issubset(known):
                 raise ValueError("Selection changed; refresh conversations")
@@ -310,7 +341,7 @@ def main():
             emit("pdf",(destination,digest))
         background(worker)
     def poll():
-        nonlocal loaded_catalog,working,current_job
+        nonlocal loaded_catalog,working,current_job,loaded_scope
         while True:
             try:kind,value=events.get_nowait()
             except queue.Empty:break
@@ -323,6 +354,7 @@ def main():
                 status.set(f"{len(value)} authorized device(s) detected. Select phone, date range and SMS/MMS, then Load conversations.")
             elif kind=="catalog":
                 loaded_catalog=value[0]
+                loaded_scope=value[2]
                 selected.clear();display_rows()
                 status.set(f"{len(loaded_catalog['conversations'])} conversations available for the selected scope. Contact labels are unverified; RCS-only threads may be absent.")
             elif kind=="job":current_job=value

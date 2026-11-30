@@ -44,7 +44,8 @@ def call(serial,method,data=None,adb=None,runner=subprocess.run):
     if payload.get("state")=="error":
         raise RuntimeError(str(payload.get("error","Phone rejected request"))[:400])
     return payload
-def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB"):
+def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB",
+            start_ms=None,end_ms=None):
     if type(days)!=int or days not in (0,7,30,90,365):
         raise ValueError("Invalid date window")
     if type(sms)!=bool or type(mms)!=bool or not(sms or mms):
@@ -59,7 +60,14 @@ def options(days=7,sms=True,mms=True,media=False,threads=None,case="USB-LAB"):
         if any(not isinstance(x,str) or not re.fullmatch(r"[1-9][0-9]{0,17}",x) for x in threads):
             raise ValueError("Invalid conversation ID")
         if len(set(threads))!=len(threads):raise ValueError("Duplicate conversations")
-    return {"days":days,"sms":sms,"mms":mms,"media":media,"threads":list(threads or []),"case":case}
+    result={"days":days,"sms":sms,"mms":mms,"media":media,
+            "threads":list(threads or []),"case":case}
+    if start_ms is not None or end_ms is not None:
+        if (type(start_ms)!=int or type(end_ms)!=int or
+                start_ms<=0 or end_ms<=start_ms or end_ms>253402300799999):
+            raise ValueError("Invalid custom UTC date boundaries")
+        result.update(start_ms=start_ms,end_ms=end_ms)
+    return result
 def check_catalog(data):
     if not isinstance(data,dict) or data.get("schema")!="neverklear.usb_catalog.v1":
         raise ValueError("Invalid phone catalog format")
