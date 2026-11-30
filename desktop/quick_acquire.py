@@ -243,8 +243,11 @@ def main():
         try:
             value=serial_required()
             chosen_range=range_scope()
-            opts=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+            sms_enabled=sms.get()
+            mms_enabled=mms.get()
+            opts=usb_bridge.options(sms=sms_enabled,mms=mms_enabled,
                         media=media.get(),case=case.get(),**chosen_range)
+            destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Scope error",str(exc));return
         selected.clear();display_rows()
@@ -253,10 +256,10 @@ def main():
         def work():
             usb_bridge.call(value,"ping")
             result,digest,raw=usb_bridge.catalog(value,opts)
-            dest=folder()/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
+            dest=destination_folder/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
-            emit("catalog",(result,digest,(chosen_range,sms.get(),mms.get())))
+            emit("catalog",(result,digest,(chosen_range,sms_enabled,mms_enabled)))
         background(work)
     def acquire():
         try:
@@ -275,6 +278,7 @@ def main():
             known={r["thread_id"] for r in loaded_catalog["conversations"]}
             if not set(ids).issubset(known):
                 raise ValueError("Selection changed; refresh conversations")
+            destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Cannot acquire",str(exc));return
         status.set("Requesting selected messages from the phone. The phone never writes an MTP catalog/request file.")
@@ -293,7 +297,7 @@ def main():
                 if state=="error":raise RuntimeError("Phone export failed: "+str(result.get("message","unknown error")))
                 emit("status","Reading SHA-256-verified private ZIP from phone directly over USB...")
                 out=usb_bridge.receive(value,result["filename"],result["sha256"],
-                                       folder(),verify)
+                                       destination_folder,verify)
                 emit("acquired",out)
                 return
             raise TimeoutError("Phone acquisition exceeded one hour; inspect phone and use Cancel if needed.")

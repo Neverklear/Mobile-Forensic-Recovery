@@ -115,10 +115,10 @@ public final class UsbControlProvider extends ContentProvider {
         return new Bounds(cutoff(days,System.currentTimeMillis()),0);
     }
     private static boolean recent(String raw,long threshold,long until,boolean mms) {
-        if(threshold==0 && until==0)return true;
         if(raw==null)return false;
         try {
             long stamp=Long.parseLong(raw);
+            if(stamp<0)return false;
             long lower=mms?threshold/1000:threshold;
             long upper=mms?(until==0?0:(until+999)/1000):until;
             return stamp>=lower && (upper==0 || stamp<upper);

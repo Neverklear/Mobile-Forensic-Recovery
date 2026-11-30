@@ -1,0 +1,2 @@
+# 045 — UI-thread scope capture and malformed provider dates
+Captured SMS/MMS toggles and destination PC case folder on the desktop Tk main thread before launching background ADB catalog/export tasks; the snapshot is used unchanged for catalog metadata and acquisition equality. Fixes thread-unsafe .get() calls and scope race. The Android USB catalog now rejects absent/negative timestamps even for all-history queries, rather than allowing a null timestamp to trigger a runtime error. Synthetic/CI validation pending.
