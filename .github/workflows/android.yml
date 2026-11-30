@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Tkinter
-        run: sudo apt-get update && sudo apt-get install -y python3-tk
+      - name: Install Tkinter and PDF test renderer
+        run: sudo apt-get update && sudo apt-get install -y python3-tk python3-reportlab
       - name: Synthetic archive tests
         run: /usr/bin/python3 -m unittest discover -s desktop -p 'test_*.py'
