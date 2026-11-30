@@ -329,6 +329,8 @@ def main():
         labels=labels_from_manifest(meta)
         for tid,n,_,name in summarize_threads(rows,labels):
             visible_threads.append(tid)
+            if meta.get("source_capture_surface")=="google_messages_web":
+                name=str(meta.get("conversation_label_unverified") or name)
             conversations.insert("end",name[:40]+f" [{n}]")
         if visible_threads:
             conversations.selection_set(0)

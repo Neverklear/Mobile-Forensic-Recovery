@@ -1,0 +1,2 @@
+# 057 — Retain web conversation name in derived UI/PDF
+2026-11-30. Google Messages web may show only outbound records or incomplete sender labels. The source conversation header is included in the verified interchange JSON and manifest as a non-attested label. Display that saved label in the Neverklear transcript list and derived PDF heading rather than falsely showing 'Unresolved participant', while maintaining explicit identity-verification disclaimers. No content or source message IDs modified.

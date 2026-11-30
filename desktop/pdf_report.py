@@ -87,6 +87,8 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
     for r in records:groups.setdefault(str(r.get("thread_id","?")),[]).append(r)
     from conversation_ui import moment
     for tid,count,_,title in summarize_threads(records,labels):
+        if web:
+            title=str(manifest.get("conversation_label_unverified") or title)
         story.append(Paragraph("Conversation "+escape(tid)+" — "+escape(title),
                                styles["NKHeading"]))
         for record in sorted(groups[tid],key=moment):
