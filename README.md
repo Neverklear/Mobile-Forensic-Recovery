@@ -38,3 +38,7 @@ The desktop viewer now detects connected, authorized ADB devices and can retriev
 ## Case reference and consent timestamp
 
 Each new acquisition requires an operator-supplied case/ticket ID and a visible authorization acknowledgment. The archive manifest now includes that ID and the **device-clock** timestamp of acknowledgment. This is context and workflow evidence, not identity or legal-authority verification. Operator must maintain a separate custody record and independently verify device clock. The app attempts to remove its own cache-staging ZIPs older than 72 hours when launched. This never deletes the source SMS/MMS store or operator-selected exported ZIP; secure flash erasure is not implied.
+
+## High-volume reports and workstation transfer log
+
+Full and filtered HTML reports are written incrementally by a background worker. The viewer verifies that the source ZIP still matches the previously verified whole-file SHA-256 both before and after writing. Reports use new-file-only writes; failures require quarantining any partially created derived file. An authorized USB transfer also generates a separate local JSON transfer record with workstation time, selected device serial, explicit source path and verified digests. These logs are case records, not cryptographic signatures or proof of legal authority.

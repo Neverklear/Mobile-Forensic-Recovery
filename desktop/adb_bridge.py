@@ -3,6 +3,8 @@
 No installs, hidden access, permission changes, role changes, or phone deletions.
 """
 import hashlib
+import json
+from datetime import datetime,timezone
 import os
 from pathlib import Path
 import re
@@ -95,6 +97,24 @@ def pull_verified(serial, remote, destination, expected_sha256, verify, adb=None
             raise IOError("Published destination failed SHA-256 verification")
     except Exception as exc:
         raise RuntimeError(f"Atomic publication failed; quarantine the transfer at: {partial}") from exc
+    sidecar=Path(str(dest)+".transfer.json")
+    try:
+        with open(sidecar,"x",encoding="utf-8") as out:
+            json.dump({"tool":"Neverklear authorized ADB handoff",
+                       "workstation_utc":datetime.now(timezone.utc).isoformat(),
+                       "adb_serial":serial,
+                       "source_path":remote,
+                       "destination_name":dest.name,
+                       "source_sha256":expected_sha256,
+                       "received_sha256":digest,
+                       "archive_entry_hashes_verified":True,
+                       "external_source_hash_matched":True,
+                       "notes":"Derived workstation transfer log; workstation clock and serial identity were not independently attested."},
+                      out,indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+    except Exception as exc:
+        raise RuntimeError(f"ZIP verified but transfer log failed; preserve and inspect: {dest}") from exc
     try:
         partial.unlink()
     except OSError:

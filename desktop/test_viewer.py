@@ -14,6 +14,21 @@ class ArchiveTests(unittest.TestCase):
         with ZipFile(path,"w") as z:
             z.writestr(name,record+(b"x" if tamper else b""))
             z.writestr("manifest.json",json.dumps(manifest))
+    def test_streaming_report_does_not_overwrite(self):
+        from viewer import write_report_file
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"source.zip";self.fixture(source)
+            m,r,digest=verify(source)
+            output=Path(tmp)/"report.html"
+            result_hash=write_report_file(output,m,r,digest,source_path=source)
+            self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(),result_hash)
+            self.assertIn("&lt;script&gt;",output.read_text(encoding="utf-8"))
+            with self.assertRaises(FileExistsError):
+                write_report_file(output,m,r,digest,source_path=source)
+            source.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError,"Source ZIP changed"):
+                write_report_file(Path(tmp)/"second.html",m,r,digest,source_path=source)
+
     def test_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"test.zip";self.fixture(p)

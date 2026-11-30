@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -37,6 +38,9 @@ class BridgeTests(unittest.TestCase):
             m,records,h=pull_verified("abc123","/sdcard/Download/example.zip",dst,digest,verify,adb="adb",runner=fake_run)
             self.assertEqual((m,records,h),({"valid":True},[],digest))
             self.assertTrue(dst.exists())
+            log=json.loads(Path(str(dst)+'.transfer.json').read_text(encoding='utf-8'))
+            self.assertEqual(log['received_sha256'],digest)
+            self.assertEqual(log['adb_serial'],'abc123')
             with self.assertRaises(ValueError):
                 pull_verified("abc123","/sdcard/Download/example.zip",dst,digest,verify,adb="adb",runner=fake_run)
 

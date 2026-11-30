@@ -179,18 +179,52 @@ def attachments(record):
         items.append(f"{name} | {mime} | {status} | {part.get('payload_entry') or 'no binary entry'}")
     return "\n".join(items)
 
-def report(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None,external_verified=False):
+def report_fragments(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None,external_verified=False):
     total=len(records) if total is None else total
     esc=lambda v:html.escape(str(v),quote=True)
-    rows=[]
+    yield ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
+           "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}"
+           "td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}"
+           "tr{break-inside:avoid}</style></head><body>"
+           "<h1>Neverklear — derived logical export report</h1>"
+           "<p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
+           "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p>"
+           "<p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p>"
+           "<p>Archive SHA-256: "+esc(digest)+"</p>"
+           "<p>Independent archive digest: "+("matched" if external_verified else "not supplied; internal consistency only")+"</p>"
+           "<p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p>"
+           "<pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
+           "<table><thead><tr><th>UTC</th><th>Thread</th><th>Raw participants</th>"
+           "<th>External labels (unverified)</th><th>Direction</th><th>Message / inline text</th>"
+           "<th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th>"
+           "</tr></thead><tbody>")
     for r in sorted(records,key=time_key):
         participants=r.get("address",r.get("_addresses",[]))
-        rows.append("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))+"</td><td>"+esc(participants)+"</td><td>"+esc(annotations(r,labels))+"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))+"</td><td>"+esc(attachments(r))+"</td><td>"+esc(r.get("date","unknown"))+" "+esc(r.get("timestamp_unit","unknown"))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
-    return ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
-            "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}tr{break-inside:avoid}</style></head><body>"
-            "<h1>Neverklear — derived logical export report</h1><p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
-            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p><p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p><p>Archive SHA-256: "+esc(digest)+"</p><p>Independent archive digest: "+("matched" if external_verified else "not supplied; internal consistency only")+"</p><p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p><pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
-            "<table><thead><tr><th>UTC</th><th>Thread</th><th>Raw participants</th><th>External labels (unverified)</th><th>Direction</th><th>Message / inline text</th><th>Attachment inventory</th><th>Raw timestamp</th><th>Source entry</th></tr></thead><tbody>"+"".join(rows)+"</tbody></table></body></html>")
+        yield ("<tr><td>"+esc(timestamp(r))+"</td><td>"+esc(r.get("thread_id","?"))
+               +"</td><td>"+esc(participants)+"</td><td>"+esc(annotations(r,labels))
+               +"</td><td>"+esc(direction(r))+"</td><td>"+esc(body(r))
+               +"</td><td>"+esc(attachments(r))+"</td><td>"+esc(r.get("date","unknown"))
+               +" "+esc(r.get("timestamp_unit","unknown"))+"</td><td>"+esc(r["_entry"])+"</td></tr>")
+    yield "</tbody></table></body></html>"
+
+
+def report(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None,external_verified=False):
+    return "".join(report_fragments(manifest,records,digest,scope,total,labels,label_digest,external_verified))
+
+
+def write_report_file(path,manifest,records,digest,scope="All records",total=None,labels=None,
+                      label_digest=None,external_verified=False,source_path=None):
+    if source_path is not None and sha256_file(source_path)!=digest:
+        raise ValueError("Source ZIP changed since verification")
+    with open(path,"x",encoding="utf-8",newline="") as out:
+        for piece in report_fragments(manifest,records,digest,scope,total,labels,label_digest,external_verified):
+            out.write(piece)
+        out.flush()
+        os.fsync(out.fileno())
+    if source_path is not None and sha256_file(source_path)!=digest:
+        raise ValueError("Source ZIP changed during report generation; quarantine derived report")
+    return sha256_file(path)
+
 
 def main():
     root=tk.Tk()
@@ -340,34 +374,39 @@ def main():
             messagebox.showerror("Contact labels rejected",type(ex).__name__)
     def clear_labels():
         state.pop("labels",None);state.pop("label_digest",None);apply_filters()
+    report_results=queue.Queue()
+    def poll_saved_report():
+        try: result=report_results.get_nowait()
+        except queue.Empty:
+            root.after(100,poll_saved_report)
+            return
+        save.config(state="normal");save_filtered.config(state="normal")
+        if isinstance(result,Exception):
+            status.set("Report generation failed. Any partial output must be quarantined.")
+            messagebox.showerror("Derived report not verified",type(result).__name__+": "+str(result))
+        else:
+            status.set("Report saved with SHA-256: "+result+" • Print to PDF if required.")
+
     def save_report(filtered=False):
         if not state:return
         p=filedialog.asksaveasfilename(defaultextension=".html",filetypes=[("Derived HTML","*.html")])
-        if p:
-            created=False
-            try:
-                records=state["records"]
-                scope="All records"
-                if filtered:
-                    query,tid=applied
-                    records=filter_records(records,query,tid,state.get("labels"))
-                    scope=f"Filtered subset: text={query!r}; thread={tid!r}"
-                if "source_path" in state and sha256_file(state["source_path"]) != state["digest"]:
-                    raise ValueError("Archive changed since verification; reopen and verify")
-                data=report(state["manifest"],records,state["digest"],scope,len(state["records"]),state.get("labels"),state.get("label_digest"),state.get("external_verified",False))
-                with open(p,"x",encoding="utf-8") as f:
-                    created=True
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                with open(p,"rb") as f:
-                    digest=hash_stream(f)
-                status.set("Derived report SHA-256: "+digest+" • Print to PDF if required.")
-            except Exception as e:
-                if created:
-                    messagebox.showerror("Save failed","Output may be incomplete. Quarantine this derived file. "+type(e).__name__)
-                else:
-                    messagebox.showerror("Save failed",type(e).__name__)
+        if not p:return
+        current_records=state["records"]
+        scope="All records"
+        if filtered:
+            query,tid=applied
+            current_records=filter_records(current_records,query,tid,state.get("labels"))
+            scope=f"Filtered subset: text={query!r}; thread={tid!r}"
+        args=(p,state["manifest"],current_records,state["digest"],scope,
+              len(state["records"]),state.get("labels"),state.get("label_digest"),
+              state.get("external_verified",False),state.get("source_path"))
+        save.config(state="disabled");save_filtered.config(state="disabled")
+        status.set("Writing verified derived report in the background...")
+        def worker():
+            try: report_results.put(write_report_file(*args))
+            except Exception as exc: report_results.put(exc)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll_saved_report)
     opener=ttk.Button(bar,text="Open & verify ZIP",command=open_file);opener.pack(side="left")
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
     save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
