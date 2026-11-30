@@ -79,3 +79,5 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y python3-tk python3-reportlab
       - name: Synthetic archive tests
         run: /usr/bin/python3 -m unittest discover -s desktop -p 'test_*.py'
+      - name: Synthetic Google Messages web DOM tests
+        run: node desktop/test_messages_web_extract.cjs

@@ -22,7 +22,7 @@ async (options) => {
   if (bounds[0] !== null && bounds[1] !== null && bounds[1] <= bounds[0]) {
     throw new Error("Invalid date range");
   }
-  const maxClicks = Math.min(160, Math.max(0, Number(options.max_clicks || 80)));
+  const maxClicks = Math.min(160, Math.max(0, Number(options.max_clicks ?? 80)));
   if (!Number.isInteger(maxClicks)) throw new Error("Invalid paging cap");
   const conversation = document.querySelector("mw-conversation-container");
   if (!conversation) throw new Error("Open the authorized conversation in Google Messages for web first");
@@ -171,6 +171,10 @@ async (options) => {
       oldest_at_start_utc: startOldest === null ? null : new Date(startOldest).toISOString(),
       oldest_at_end_utc: firstDate() === null ? null : new Date(firstDate()).toISOString(),
       stop_reason: endReason,
+      requested_since_ms: bounds[0],
+      requested_until_exclusive_ms: bounds[1],
+      requested_since_utc: bounds[0] === null ? null : new Date(bounds[0]).toISOString(),
+      requested_until_exclusive_utc: bounds[1] === null ? null : new Date(bounds[1]).toISOString(),
       complete_history_verified: false,
       transport_verified: false,
       media_bytes_captured: false,
