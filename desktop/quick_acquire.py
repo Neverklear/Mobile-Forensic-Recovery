@@ -17,6 +17,7 @@ from conversation_ui import (labels_from_manifest,summarize_threads,preview,mome
 from viewer import verify
 from pdf_report import export_pdf
 from rcs_import import import_rcs
+from web_rcs import WebRcsSession
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -48,6 +49,8 @@ def main():
     acquired=[]
     current_job=None
     working=False
+    web_session=None
+    web_case_id=None
     rowids={}
     ttk.Label(window,text="NEVERKLEAR  /  MOBILE ACQUISITION",
               font=("TkDefaultFont",17,"bold")).pack(anchor="w",padx=16,pady=(14,3))
@@ -163,6 +166,11 @@ def main():
     ttk.Button(buttons,text="Open prior verified ZIP",command=lambda:open_prior()).pack(side="right",padx=7)
     ttk.Button(buttons,text="Import authorized RCS JSON",command=lambda:open_rcs()).pack(side="right",padx=7)
     ttk.Button(buttons,text="Open case folder",command=lambda:open_folder()).pack(side="right",padx=7)
+    webrow=ttk.Frame(acquisition);webrow.pack(fill="x",pady=4)
+    ttk.Label(webrow,text="Missing RCS chats? Use paired Google Messages web (transport unverified)").pack(side="left")
+    ttk.Button(webrow,text="Open paired browser",command=lambda:open_messages_web()).pack(side="left",padx=6)
+    ttk.Button(webrow,text="Capture opened chat",command=lambda:capture_messages_web()).pack(side="left",padx=4)
+    ttk.Button(webrow,text="Close browser",command=lambda:close_messages_web()).pack(side="left")
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -327,11 +335,56 @@ def main():
             show_thread()
         pdf_button.configure(state="normal")
         if meta.get("source_kind")=="external_rcs_interchange":
-            status.set(f"Imported {len(rows)} externally claimed RCS records from {path}. "
+            status.set(f"Imported {len(rows)} external Google Messages / chat records from {path}. "
                        f"Input JSON SHA-256: {digest}. Source authenticity and RCS classification NOT verified.")
         else:
             status.set(f"Verified {len(rows)} accessible SMS/MMS records. Evidence ZIP: {path}. "
                        f"SHA-256: {digest}. Review, then export PDF.")
+    def open_messages_web():
+        nonlocal web_session,web_case_id
+        if web_session is not None:
+            status.set("Browser already opened for case "+str(web_case_id))
+            return
+        try:
+            selected_case=case.get().strip()
+            folder()
+            web_session=WebRcsSession(lambda kind,value:emit(kind,value),selected_case)
+            web_case_id=selected_case
+            status.set("Opening case-specific Google Messages web profile. Pair once if prompted, then open your authorized chat.")
+        except Exception as exc:
+            web_session=None;web_case_id=None
+            messagebox.showerror("Messages web",str(exc))
+    def capture_messages_web():
+        if not authorization.get():
+            messagebox.showerror("Authorization required","Confirm authorization for the selected chat.")
+            return
+        if web_session is None:
+            messagebox.showerror("Browser required","Open paired browser first.")
+            return
+        if case.get().strip()!=web_case_id:
+            messagebox.showerror("Case changed","Close the existing browser before changing the case.")
+            return
+        try:
+            selected_range=range_scope()
+            start=selected_range.get("start_ms")
+            if start is None and selected_range["days"]>0:
+                start=int(datetime.now(timezone.utc).timestamp()*1000)-selected_range["days"]*86400000
+            opts={"since_ms":start,"until_ms":selected_range.get("end_ms"),"max_clicks":80}
+            destination=folder()
+            if not messagebox.askyesno("Web capture limitations",
+                  "Capture the opened Google Messages web chat with bounded older-message loading? "
+                  "This does not establish which messages are RCS vs SMS/MMS, source authenticity, "
+                  "historical completeness, or media attachment bytes."):
+                return
+            web_session.capture(opts,destination)
+            status.set("Capturing the opened Google Messages web conversation within selected dates...")
+        except Exception as exc:
+            messagebox.showerror("Web capture",str(exc))
+    def close_messages_web():
+        nonlocal web_session,web_case_id
+        if web_session is not None:web_session.close()
+        web_session=None;web_case_id=None
+        status.set("Browser closing; the per-case Google pairing profile remains locally saved.")
     def open_folder():
         try:
             path=folder()
@@ -401,6 +454,21 @@ def main():
                 status.set(f"{phase}  |  SMS {sms_count} · MMS {mms_count} · Parts {parts} (working on phone)")
             elif kind=="status":status.set(value)
             elif kind=="acquired":present(*value)
+            elif kind=="web_ready":
+                status.set("Paired browser opened. Pair with Google Messages if needed, open the chat, then click Capture opened chat.")
+            elif kind=="web_status":status.set(str(value))
+            elif kind=="web_captured":
+                path,metadata,rows,digest,coverage=value
+                present(path,metadata,rows,digest)
+                status.set(f"Captured {len(rows)} dated Google Messages web records; "
+                           f"paging: {coverage.get('stop_reason')}; "
+                           f"undated: {coverage.get('undated_count')}; source SHA-256: {digest}. "
+                           "Transport and completeness UNVERIFIED.")
+            elif kind=="web_error":
+                status.set("Web capture failed: "+str(value))
+                messagebox.showerror("Messages web",str(value))
+            elif kind=="web_closed":
+                status.set("Paired browser session closed; case-local profile persists.")
             elif kind=="pdf":
                 path,digest=value
                 status.set("Derived PDF saved locally: "+str(path)+"  |  SHA-256 "+digest)
