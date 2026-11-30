@@ -24,7 +24,11 @@ import android.widget.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends ComponentActivity {
-    private CheckBox consent, sms, mms;
+    private CheckBox consent, sms, mms, mmsBinary;
+    private Spinner dateWindow;
+    private static final int[] RECENT_DAYS={7,30,90,365,0};
+    private int chosenDays=30;
+    private boolean chosenMmsBinary;
     private Button start, cancel, permission;
     private TextView status;
     private EditText caseReference;
@@ -58,6 +62,8 @@ public final class MainActivity extends ComponentActivity {
     private static final String KEY_PENDING = "picker_pending";
     private static final String KEY_SMS = "picker_sms";
     private static final String KEY_MMS = "picker_mms";
+    private static final String KEY_DAYS = "picker_days";
+    private static final String KEY_MMS_BINARY = "picker_mms_binary";
     private final ActivityResultLauncher<String> messagePermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(), granted -> {
                 if(status != null) status.setText(hasAccess() ? "Message access granted by Android." :
@@ -74,6 +80,8 @@ public final class MainActivity extends ComponentActivity {
             pending=state.getBoolean(KEY_PENDING,false);
             chosenSms=state.getBoolean(KEY_SMS,false);
             chosenMms=state.getBoolean(KEY_MMS,false);
+            chosenDays=state.getInt(KEY_DAYS,30);
+            chosenMmsBinary=state.getBoolean(KEY_MMS_BINARY,false);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         ScrollView scroll = new ScrollView(this);
@@ -111,6 +119,23 @@ public final class MainActivity extends ComponentActivity {
         root.addView(consent);
         sms = new CheckBox(this); sms.setText("Include accessible SMS records"); root.addView(sms);
         mms = new CheckBox(this); mms.setText("Include accessible MMS records and parts"); root.addView(mms);
+        TextView rangeLabel=new TextView(this);
+        rangeLabel.setText("Date scope (based on the phone clock; limits exported records)");
+        root.addView(rangeLabel);
+        dateWindow=new Spinner(this);
+        String[] dateOptions={"Last 7 days","Last 30 days","Last 90 days","Last 365 days","All accessible history"};
+        ArrayAdapter<String> dateAdapter=new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item,dateOptions);
+        dateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        dateWindow.setAdapter(dateAdapter);
+        dateWindow.setSelection(1);
+        root.addView(dateWindow);
+        mmsBinary=new CheckBox(this);
+        mmsBinary.setText("Include MMS photo, video and other binary payloads (can be several GB)");
+        mmsBinary.setChecked(false);
+        mmsBinary.setEnabled(false);
+        mms.setOnCheckedChangeListener((button,checked)->mmsBinary.setEnabled(checked && !running));
+        root.addView(mmsBinary);
         permission = new Button(this); permission.setText("Request message access");
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
@@ -129,6 +154,8 @@ public final class MainActivity extends ComponentActivity {
         state.putBoolean(KEY_PENDING,pending);
         state.putBoolean(KEY_SMS,chosenSms);
         state.putBoolean(KEY_MMS,chosenMms);
+        state.putInt(KEY_DAYS,chosenDays);
+        state.putBoolean(KEY_MMS_BINARY,chosenMmsBinary);
         super.onSaveInstanceState(state);
     }
     private void choose() {
@@ -137,8 +164,13 @@ public final class MainActivity extends ComponentActivity {
             status.setText("A valid case reference, consent, at least one source, and Android message permission are required."); return;
         }
         chosenSms=sms.isChecked(); chosenMms=mms.isChecked();
-        new AlertDialog.Builder(this).setTitle("Confirm export")
-                .setMessage("Export the selected accessible messages to a local file you choose. The file contains private communications and is not encrypted. Keep it in authorized custody. No complete-device recovery is claimed.")
+        chosenDays=RECENT_DAYS[dateWindow.getSelectedItemPosition()];
+        chosenMmsBinary=chosenMms && mmsBinary.isChecked();
+        new AlertDialog.Builder(this).setTitle("Confirm scoped export")
+                .setMessage("Date scope: "+(chosenDays==0?"all accessible history":"last "+chosenDays+" days")+
+                        "\nSMS: "+chosenSms+"; MMS: "+chosenMms+
+                        "; MMS binary payloads: "+chosenMmsBinary+
+                        "\nOnly these records will be exported; omissions are deliberate and recorded in the manifest. The ZIP is NOT encrypted. No complete-device recovery is claimed.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{
                     Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/zip").putExtra(Intent.EXTRA_LOCAL_ONLY,true)
@@ -163,9 +195,11 @@ public final class MainActivity extends ComponentActivity {
         running=true; cancelled=new AtomicBoolean(false);
         final AtomicBoolean token=cancelled;
         final boolean s=chosenSms,m=chosenMms;
+        final AcquisitionScope acquisitionScope=new AcquisitionScope(chosenDays,chosenMmsBinary,System.currentTimeMillis());
         final String caseId=caseReference.getText().toString().trim();
         final String acknowledgedUtc=Instant.now().toString();
         start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
+        dateWindow.setEnabled(false); mmsBinary.setEnabled(false);
         caseReference.setEnabled(false);
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -179,7 +213,7 @@ public final class MainActivity extends ComponentActivity {
         };
         new Thread(()->{
             String outcome;
-            try { outcome=new Exporter(getApplicationContext(),token,onProgress).export(uri,s,m,caseId,acknowledgedUtc); }
+            try { outcome=new Exporter(getApplicationContext(),token,onProgress).export(uri,s,m,caseId,acknowledgedUtc,acquisitionScope); }
             catch(Exception ex) { outcome="Export failed or cancelled ("+ex.getClass().getSimpleName()+"). Treat any destination file as incomplete; do not use it as evidence. Temporary app-cache data may require authorized cleanup."; }
             final String resultText=outcome;
             runOnUiThread(()->{
@@ -187,6 +221,7 @@ public final class MainActivity extends ComponentActivity {
                 stopProgressTicker();
                 running=false; start.setEnabled(true); consent.setEnabled(true); consent.setChecked(false);
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
+                dateWindow.setEnabled(true); mmsBinary.setEnabled(mms.isChecked());
                 caseReference.setEnabled(true);
                 cancel.setEnabled(false); progress.setVisibility(View.GONE);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

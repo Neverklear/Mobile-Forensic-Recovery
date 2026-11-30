@@ -32,6 +32,8 @@ final class Exporter {
         void onProgress(String phase,long sms,long mms,long parts,long addresses,long mediaBytes);
     }
     private final ProgressListener progress;
+    private AcquisitionScope scope;
+    private long omittedMmsPayloads;
     private void announce(String phase,boolean force) {
         if(progress==null) return;
         long now=SystemClock.elapsedRealtime();
@@ -86,6 +88,17 @@ final class Exporter {
     private Cursor query(Uri uri,String selection,String[] args) {
         return resolver.query(uri,null,selection,args,null);
     }
+    private Cursor scopedQuery(Uri uri,boolean isMms,String source) throws Exception {
+        if(scope.selection()==null) return query(uri,null,null);
+        try {
+            return query(uri,scope.selection(),scope.args(isMms));
+        } catch(IllegalArgumentException ex) {
+            // OEM providers may reject SQL filters. Retain correctness by checking
+            // each returned timestamp ourselves; record the compatibility fallback.
+            issue(source+"_date_filter_fallback");
+            return query(uri,null,null);
+        }
+    }
     private void entry(ZipOutputStream zip,String name,InputStream input) throws Exception {
         MessageDigest d=MessageDigest.getInstance("SHA-256");
         zip.putNextEntry(new ZipEntry(name));
@@ -109,11 +122,17 @@ final class Exporter {
     }
     private void sms(ZipOutputStream zip) throws Exception {
         announce("Querying SMS provider",true);
-        try(Cursor c=query(Telephony.Sms.CONTENT_URI,null,null)){
+        try(Cursor c=scopedQuery(Telephony.Sms.CONTENT_URI,false,"sms")){
             if(c==null){issue("sms_null_cursor");return;}
             schema(c,SMS,"sms");
             while(c.moveToNext()){
-                check(); JSONObject j=row(c,SMS); j.put("source","sms"); j.put("timestamp_unit","milliseconds");
+                check();
+                String date=value(c,"date");
+                if(!scope.include(date,false)) {
+                    if(date==null || !date.matches("[0-9]+")) issue("sms_invalid_date_omitted");
+                    continue;
+                }
+                JSONObject j=row(c,SMS); j.put("source","sms"); j.put("timestamp_unit","milliseconds");
                 json(zip,"sms/"+smsCount+".json",j); smsCount++;
                 announce("Writing SMS entries",false);
             }
@@ -146,6 +165,10 @@ final class Exporter {
                 String text=value(c,"text"), type=value(c,"ct");
                 boolean inline=text!=null && ("text/plain".equalsIgnoreCase(type)||"application/smil".equalsIgnoreCase(type));
                 if(inline && value(c,"_data")==null) j.put("payload_status","inline_text");
+                else if(!scope.includeMmsBinary) {
+                    j.put("payload_status","excluded_by_scope");
+                    omittedMmsPayloads++;
+                }
                 else if(p!=null && p.matches("[0-9]+")){
                     InputStream in=null;
                     try { in=resolver.openInputStream(Uri.parse("content://mms/part/"+p)); }
@@ -167,11 +190,16 @@ final class Exporter {
     }
     private void mms(ZipOutputStream zip) throws Exception {
         announce("Querying MMS provider",true);
-        try(Cursor c=query(Telephony.Mms.CONTENT_URI,null,null)){
+        try(Cursor c=scopedQuery(Telephony.Mms.CONTENT_URI,true,"mms")){
             if(c==null){issue("mms_null_cursor");return;}
             schema(c,MMS,"mms");
             while(c.moveToNext()){
                 check();
+                String date=value(c,"date");
+                if(!scope.include(date,true)) {
+                    if(date==null || !date.matches("[0-9]+")) issue("mms_invalid_date_omitted");
+                    continue;
+                }
                 String id=value(c,"_id"),prefix="mms/"+mmsCount;
                 JSONObject j=row(c,MMS);j.put("source","mms");j.put("timestamp_unit","seconds");
                 json(zip,prefix+"/message.json",j);mmsCount++;
@@ -188,7 +216,10 @@ final class Exporter {
         while((n=input.read(b))!=-1){check();d.update(b,0,n);}
         return hex(d.digest());
     }
-    String export(Uri dest,boolean includeSms,boolean includeMms,String caseReference,String consentUtc) throws Exception {
+    String export(Uri dest,boolean includeSms,boolean includeMms,String caseReference,String consentUtc,
+            AcquisitionScope scope) throws Exception {
+        if(scope==null) throw new IllegalArgumentException("Missing acquisition scope");
+        this.scope=scope;
         if(!CaseReference.valid(caseReference) || consentUtc==null || consentUtc.isEmpty()) {
             throw new IllegalArgumentException("Missing case reference or acknowledgment");
         }
@@ -215,11 +246,19 @@ final class Exporter {
                 manifest.put("android",Build.VERSION.RELEASE);manifest.put("api",Build.VERSION.SDK_INT);
                 manifest.put("build_fingerprint",Build.FINGERPRINT);
                 manifest.put("sms_requested",includeSms);manifest.put("mms_requested",includeMms);
+                manifest.put("scope_description",scope.description());
+                manifest.put("scope_recent_days",scope.recentDays);
+                manifest.put("scope_since_device_utc",scope.sinceUtc()==null?
+                        JSONObject.NULL:scope.sinceUtc());
+                manifest.put("scope_since_device_unix_ms",scope.sinceMillis==0?
+                        JSONObject.NULL:scope.sinceMillis);
+                manifest.put("mms_binary_payloads_requested",includeMms && scope.includeMmsBinary);
+                manifest.put("mms_binary_payloads_excluded_by_scope",omittedMmsPayloads);
                 manifest.put("sms_count",smsCount);manifest.put("mms_count",mmsCount);
                 manifest.put("part_count",partCount);manifest.put("address_count",addrCount);
                 manifest.put("issues",problems);manifest.put("entry_sha256",hashes);
                 manifest.put("status",problems.length()==0?"accessible_records_only":"partial_or_schema_warning");
-                manifest.put("limitations","Live logical export, not atomic; hidden/deleted/private/RCS/OTP records may be absent; counts cannot establish completeness. Device clock not independently verified.");
+                manifest.put("limitations","Live logical export, not atomic; selected source/date/media scope only. Filter uses device clock, not independently verified. Hidden/deleted/private/RCS/OTP data may be absent; counts cannot establish completeness.");
                 zip.putNextEntry(new ZipEntry("manifest.json"));zip.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));zip.closeEntry();
             }
             announce("Hashing completed staging archive",true);
@@ -240,7 +279,9 @@ final class Exporter {
             check();
             announce("Archive verified",true);
             return (problems.length()==0 ? "Export written and SHA-256 readback verified." : "Export verified with source/schema warnings; inspect manifest before relying on it.")+"\nSMS: "+smsCount+" • MMS: "+mmsCount+
-                   " • parts: "+partCount+"\nIssue categories: "+problems.length()+
+                   " • parts: "+partCount+"\nMMS binaries excluded by scope: "+omittedMmsPayloads+
+                   "\nScope: "+scope.description()+(scope.includeMmsBinary?" (MMS binaries included)":" (MMS binaries omitted)")+
+                   "\nIssue categories: "+problems.length()+
                    "\nAccessible records only; compare with the messaging app.\nSHA-256: "+expected;
         }catch(Exception e){
             // Never delete an existing destination. Failed files must be quarantined by the operator.
