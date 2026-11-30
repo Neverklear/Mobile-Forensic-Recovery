@@ -252,6 +252,61 @@ public final class UsbControlProvider extends ContentProvider {
         }
         return result;
     }
+    private JSONObject contacts() throws Exception {
+        JSONObject directory=PhoneContactIndex.directory(context());
+        byte[] bytes=directory.toString().getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>MAX_CATALOG_BYTES)
+            throw new IOException("Contact directory exceeds USB transfer limit");
+        File file=File.createTempFile("contacts-",".json",workspace());
+        try(OutputStream out=new FileOutputStream(file)) {
+            out.write(bytes);
+            out.flush();
+        }
+        return new JSONObject().put("state","ready").put("filename",file.getName())
+                .put("sha256",sha256(file));
+    }
+
+    /** Match on the phone; only matching thread metadata leaves the device.
+     *  Canonical thread recipients are preferred; SMS/MMS address previews
+     *  are fallback when provider canonical recipients are unavailable.
+     *  The latter may contain the handset's own number and must be checked.
+     */
+    private Set<String> threadsForContact(String contactId,
+            Map<String,Preview> smsFound,Map<String,Preview> mmsFound,
+            ConversationIndex resolver)throws Exception {
+        Set<String> wanted=PhoneContactIndex.numbers(context(),contactId);
+        Set<String> available=new LinkedHashSet<>(orderedObservedThreads(smsFound,mmsFound));
+        Map<String,Set<String>> recipients=new HashMap<>();
+        try {
+            for(ConversationIndex.ThreadInfo info:resolver.list()) {
+                String id=Long.toString(info.id);
+                if(!available.contains(id))continue;
+                Set<String> numbers=recipients.computeIfAbsent(id,key->new LinkedHashSet<>());
+                numbers.addAll(info.addresses);
+            }
+        }catch(Exception ignored) {
+            // Some Android providers omit canonical recipients. Keep a
+            // controlled fallback without sending unrelated catalog rows.
+        }
+        Set<String> matches=new LinkedHashSet<>();
+        for(String id:available) {
+            Set<String> observed=recipients.get(id);
+            if(observed==null || observed.isEmpty()) {
+                observed=new LinkedHashSet<>();
+                Preview sms=smsFound.get(id),mms=mmsFound.get(id);
+                if(sms!=null)observed.addAll(sms.addresses);
+                if(mms!=null)observed.addAll(mms.addresses);
+            }
+            for(String address:observed) {
+                if(PhoneContactIndex.matches(address,wanted)) {
+                    matches.add(id);
+                    break;
+                }
+            }
+        }
+        return matches;
+    }
+
     private JSONObject catalog(JSONObject options)throws Exception {
         int days=days(options);
         boolean sms=flag(options,"sms",true),mms=flag(options,"mms",true);
@@ -264,6 +319,11 @@ public final class UsbControlProvider extends ContentProvider {
         ConversationIndex resolver=new ConversationIndex(context(),
                 context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
                     PackageManager.PERMISSION_GRANTED);
+        String contactId=options.has("contact_id")?options.optString("contact_id",""):null;
+        Set<String> contactMatches=contactId==null?null:
+                threadsForContact(contactId,smsFound,mmsFound,resolver);
+        if(contactMatches!=null && contactMatches.isEmpty())
+            throw new IllegalArgumentException("No accessible conversations for this contact in the chosen dates");
         // The Telephony Threads provider can repeat or omit thread-index rows.
         // Use the observed SMS/MMS source provider records as the catalog index.
         // Canonical thread recipients are a supplementary participant source.
@@ -296,6 +356,11 @@ public final class UsbControlProvider extends ContentProvider {
         obj.put("start_utc",range.start>0?Instant.ofEpochMilli(range.start).toString():JSONObject.NULL);
         obj.put("end_exclusive_utc",range.end>0?Instant.ofEpochMilli(range.end).toString():JSONObject.NULL);
         obj.put("sms",sms);obj.put("mms",mms);
+        if(contactId!=null) {
+            obj.put("contact_scoped",true);
+            obj.put("contact_id",contactId);
+            obj.put("limitations_contact","Contact matches were resolved on the handset from its phonebook. SMS/MMS provider visibility, canonical recipient mapping and fallback MMS addresses can be incomplete or ambiguous.");
+        }
         obj.put("limitations","SMS/MMS Telephony provider only; RCS-only chats unavailable. Counts reflect readable source provider records; not proof of completeness. Participant addresses may be incomplete or unresolved.");
         obj.put("thread_index_unavailable",indexUnavailable);
         obj.put("thread_index_policy","Deduplicated source-provider thread IDs with optional combined-thread canonical recipient references");
@@ -303,6 +368,7 @@ public final class UsbControlProvider extends ContentProvider {
         int missingParticipantThreads=0;
         int mmsAddressLookupFailures=0;
         for(String id:observed){
+            if(contactMatches!=null && !contactMatches.contains(id))continue;
             Preview a=smsFound.get(id),b=mmsFound.get(id);
             JSONObject data=new JSONObject();
             data.put("thread_id",id);
@@ -357,6 +423,9 @@ public final class UsbControlProvider extends ContentProvider {
         // Only an explicit all_threads=true request may omit selected IDs.
         // A missing/empty selection without this flag must fail closed.
         boolean allThreads=flag(options,"all_threads",false);
+        String contactId=options.has("contact_id")?options.optString("contact_id",""):null;
+        if(allThreads && contactId!=null)
+            throw new IllegalArgumentException("Full acquisition cannot also select a contact");
         JSONArray raw=options.optJSONArray("threads");
         if(allThreads && raw!=null && raw.length()!=0)
             throw new IllegalArgumentException("Full scope cannot include selected thread IDs");
@@ -390,6 +459,14 @@ public final class UsbControlProvider extends ContentProvider {
         ConversationIndex resolver=new ConversationIndex(context(),
                 context().checkSelfPermission(Manifest.permission.READ_CONTACTS)==
                     PackageManager.PERMISSION_GRANTED);
+        if(contactId!=null) {
+            Set<String> contactThreads=threadsForContact(contactId,smsFound,mmsFound,resolver);
+            for(Long id:chosen) {
+                if(!contactThreads.contains(Long.toString(id)))
+                    throw new IllegalArgumentException(
+                        "Conversation no longer belongs to the selected contact; reload contact");
+            }
+        }
         Map<String,String> labels=new LinkedHashMap<>();
         // The all-conversation request has no selected IDs. Annotate its
         // observed addresses too, within AcquisitionScope's 200-label cap.
@@ -463,6 +540,7 @@ public final class UsbControlProvider extends ContentProvider {
                 case "ping":
                     result=new JSONObject().put("state","ready").put("bridge","usb-alpha-1");
                     break;
+                case "contacts":result=contacts();break;
                 case "catalog":result=catalog(options);break;
                 case "acquire":result=start(options);break;
                 case "status":result=status(options);break;
