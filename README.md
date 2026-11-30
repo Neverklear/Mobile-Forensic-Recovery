@@ -81,3 +81,7 @@ The Android app now lists accessible **SMS/MMS** conversation IDs from `Telephon
 The **Enable saved contact names (optional)** button separately requests Android `READ_CONTACTS`; only phone-number matches for conversation participants are looked up through `ContactsContract.PhoneLookup`. For a selected subset, these optional names are saved as explicitly unverified annotations in the manifest. No full phone address book is dumped or uploaded; raw provider phone numbers are preserved. Do not rely on name matches as identity evidence. If contacts permission is denied, the picker shows raw numbers or thread IDs.
 
 This is **not an RCS importer**. RCS-only history in Google Messages can be missing even when Android SMS/MMS providers work; iPhone→Android conversations may be RCS or fallback SMS/MMS. Read `docs/RCS-COVERAGE.md` before claiming any complete chat history. Device testing for conversation-provider compatibility is still required.
+
+## RCS interchange review (external source only)
+
+The desktop viewer now has an **Import external RCS JSON** button. It validates `docs/RCS-INTERCHANGE.md`, hashes the unchanged source JSON, and explicitly marks messages as *externally asserted* RCS records, not as messages recovered by our Pixel app. Authenticity, completeness and protocol identity are not attested. This is separate from Google's fully managed Android Enterprise forward RCS archival event API.

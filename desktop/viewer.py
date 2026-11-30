@@ -12,6 +12,7 @@ from contact_labels import load_labels, annotations
 from adb_bridge import (list_devices, discover_exports, pull_verified, sha256_file,
                         default_import_folder, destination_for_export)
 from attachments import export_attachment
+from rcs_import import import_rcs
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -147,11 +148,18 @@ def timestamp(record):
         return "Out of range"
 
 def body(record):
+    if record.get("source")=="rcs_external_import":
+        return str(record.get("body") or "")
     if record["_entry"].startswith("sms/"):
         return str(record.get("body") or "")
-    return "\n".join([str(record.get("sub") or "")]+[str(p.get("text") or "") for p in record.get("_parts",[])])
+    # SMIL is MMS presentation markup, not user-visible chat text.
+    return "\n".join([str(record.get("sub") or "")]+[
+        str(p.get("text") or "") for p in record.get("_parts",[])
+        if str(p.get("ct","")).lower() in ("text/plain","text/x-vcard")])
 
 def direction(record):
+    if record.get("source")=="rcs_external_import":
+        return str(record.get("direction_label","Unknown"))+" (externally asserted RCS)"
     field="type" if record["_entry"].startswith("sms/") else "msg_box"
     labels={"1":"Incoming","2":"Outgoing","3":"Draft","4":"Outbox"}
     if field=="type":
@@ -184,15 +192,18 @@ def attachments(record):
 def report_fragments(manifest,records,digest,scope="All records",total=None,labels=None,label_digest=None,external_verified=False):
     total=len(records) if total is None else total
     esc=lambda v:html.escape(str(v),quote=True)
+    rcs=manifest.get("source_kind")=="external_rcs_interchange"
     yield ("<!doctype html><html><head><meta charset='utf-8'><title>Derived evidence report</title>"
            "<style>body{font-family:Arial,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}"
            "td,th{border:1px solid #999;padding:6px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}"
            "tr{break-inside:avoid}</style></head><body>"
            "<h1>Neverklear — derived logical export report</h1>"
-           "<p>Accessible records only. Not proof of completeness or admissibility. UTC is derived from raw device timestamps.</p>"
+           "<p>"+("External unverified RCS interchange; original source/authenticity NOT attested."
+           if rcs else "Accessible SMS/MMS records only. Not proof of completeness or admissibility.")
+           +" UTC is derived from raw source timestamps.</p>"
            "<p>Report generated UTC: "+esc(datetime.now(timezone.utc).isoformat())+"</p>"
            "<p>Report scope: "+esc(scope)+" — "+esc(len(records))+" of "+esc(total)+" records</p>"
-           "<p>Archive SHA-256: "+esc(digest)+"</p>"
+           "<p>"+("Imported RCS source file SHA-256: " if rcs else "Archive SHA-256: ")+esc(digest)+"</p>"
            "<p>Independent archive digest: "+("matched" if external_verified else "not supplied; internal consistency only")+"</p>"
            "<p>External contact annotations (not verified identities). CSV SHA-256: "+esc(label_digest or "not supplied")+"</p>"
            "<pre>"+esc(json.dumps({k:v for k,v in manifest.items() if k!="entry_sha256"},indent=2))+"</pre>"
@@ -277,7 +288,10 @@ def main():
             box.insert("end",json.dumps({k:v for k,v in m.items() if k!="entry_sha256"},indent=2)+"\n\n")
             for rec in visible:
                 box.insert("end",timestamp(rec)+" | "+direction(rec)+" | thread "+str(rec.get("thread_id","?"))+" | "+str(rec.get("address",rec.get("_addresses",[])))+"\n"+annotations(rec,state.get("labels"))+"\n"+body(rec)+"\n\n")
-            status.set(f"Archive SHA-256: {state['digest']} • ZIP entry hashes verified • {len(selected)} messages / {len(state['records'])} total • Page {page+1}/{pages} • Independent digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
+            if state.get("source_kind")=="external_rcs_interchange":
+                status.set(f"External RCS source JSON SHA-256: {state['digest']} • {len(selected)} records / {len(state['records'])} total • Source and RCS protocol not independently attested.")
+            else:
+                status.set(f"Archive SHA-256: {state['digest']} • ZIP entry hashes verified • {len(selected)} messages / {len(state['records'])} total • Page {page+1}/{pages} • Independent digest: {'matched' if state.get('external_verified') else 'not supplied'} • Completeness not verified.")
         box.config(state="disabled")
     def apply_filters():
         nonlocal page,applied
@@ -292,6 +306,7 @@ def main():
             root.after(100,poll)
             return
         opener.config(state="normal")
+        rcs_opener.config(state="normal")
         usb_pull.config(state="normal")
         if isinstance(outcome,Exception):
             status.set("Verification or transfer failed. Do not rely on incomplete files.")
@@ -300,7 +315,7 @@ def main():
         else:
             m,r,h,external_verified,source_path=outcome
             usb_status.set("Verified local archive: "+str(source_path))
-            state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path)
+            state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path,source_kind=m.get("source_kind","sms_mms_zip"))
             part_entries=sorted(k for k in m.get("entry_sha256",{}) if k.endswith(".bin"))
             part_selector.configure(values=part_entries)
             selected_part.set(part_entries[0] if len(part_entries)==1 else "")
@@ -320,6 +335,33 @@ def main():
             except Exception as e:results.put(e)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)
+    def open_external_rcs():
+        path=filedialog.askopenfilename(filetypes=[("Explicit RCS interchange JSON","*.json")])
+        if not path:return
+        claimed_digest=expected.get().strip().lower()
+        if claimed_digest and not re.fullmatch(r"[0-9a-f]{64}",claimed_digest):
+            messagebox.showerror("Invalid independent digest","Enter 64 hexadecimal characters or leave blank.")
+            return
+        if not messagebox.askyesno("External RCS data", "This opens a separately supplied RCS interchange, NOT a direct Google Messages acquisition. Source authenticity, RCS classification, and completeness remain unverified. Continue?"):
+            return
+        state.clear()
+        part_button.config(state="disabled")
+        selected_part.set("")
+        part_selector.configure(values=[])
+        save.config(state="disabled")
+        save_filtered.config(state="disabled")
+        label_button.config(state="disabled")
+        clear_button.config(state="disabled")
+        render()
+        opener.config(state="disabled")
+        rcs_opener.config(state="disabled")
+        status.set("Validating external RCS interchange and original-file SHA-256...")
+        def worker():
+            try:results.put((*import_rcs(path,claimed_digest or None),bool(claimed_digest),path))
+            except Exception as exc:results.put(exc)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll)
+
     def detect_usb_devices():
         usb_detect.config(state="disabled")
         remote_zip.set("")
@@ -518,7 +560,9 @@ def main():
             except Exception as exc: report_results.put(exc)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll_saved_report)
-    opener=ttk.Button(bar,text="Open & verify ZIP",command=open_file);opener.pack(side="left")
+    opener=ttk.Button(bar,text="Open & verify SMS/MMS ZIP",command=open_file);opener.pack(side="left")
+    rcs_opener=ttk.Button(bar,text="Import external RCS JSON",command=open_external_rcs)
+    rcs_opener.pack(side="left",padx=8)
     save=ttk.Button(bar,text="Save full HTML report",command=save_report,state="disabled");save.pack(side="left",padx=8)
     save_filtered=ttk.Button(bar,text="Save filtered report",command=lambda:save_report(True),state="disabled");save_filtered.pack(side="left")
     ttk.Button(filters,text="Apply filter",command=apply_filters).pack(side="left")
