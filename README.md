@@ -121,3 +121,7 @@ The desktop now has a debug-ADB client in `desktop/usb_bridge.py` that reads per
 ## One-click derived PDF export
 
 `desktop/pdf_report.py` produces a readable grouped conversation report with case/device metadata, original SHA-256, UTC timestamps, source and identity limitations, and page numbers. It never edits the verified ZIP and checks the ZIP digest before/after; new PDFs cannot overwrite existing evidence. Install `desktop/requirements.txt` once for ReportLab. Unicode fonts are used when system fonts are available. A PDF is a **derived report**, not the raw original artifact.
+
+## Default simple desktop workflow
+
+`python desktop/viewer.py` now opens one screen: Detect phone; choose 7/30/90/365 days/all history and SMS/MMS/media; Load conversations/contact names; double-click to select threads; Acquire selected; verify the phone ZIP automatically; Export to PDF. The first time, on Android grant SMS/Contacts and check **Allow trusted USB desktop acquisition**; revoke that switch when done. No catalog/request files or Android output picker involved. The old evidence review UI remains available at `python desktop/viewer.py --classic`. The private USB bridge requires an installed debuggable APK and does not extract RCS-only messages.

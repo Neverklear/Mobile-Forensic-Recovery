@@ -720,4 +720,9 @@ def main():
     root.mainloop()
 
 if __name__=="__main__":
-    main()
+    import sys
+    if "--classic" in sys.argv:
+        main()
+    else:
+        from quick_acquire import main as quick_main
+        quick_main()
