@@ -1,0 +1,2 @@
+# 036 — Catalog discovery timestamp sort fix
+Date 2026-11-30. The catalog filename prefix 'neverklear-catalog-' has 19 characters, not 18. An off-by-one slice accidentally parsed the timestamp with a minus sign, reversing newest-first discovery. Corrected parsing to take the numeric suffix after the final hyphen and added a simulated ADB discovery ordering regression test. No phone contents or message bodies accessed.

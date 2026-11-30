@@ -164,7 +164,7 @@ def discover_phone_catalogs(serial,adb=None,runner=subprocess.run):
             path=line.strip()
             if path.startswith(directory+"/") and CATALOG_FILE.fullmatch(path[len(directory)+1:]):
                 found.add(path)
-    return sorted(found,key=lambda path:int(path.rsplit("/",1)[-1][18:-5]),reverse=True)
+    return sorted(found,key=lambda path:int(path.rsplit("/",1)[-1].rsplit("-",1)[-1][:-5]),reverse=True)
 
 def pull_catalog(serial,remote,directory,adb=None,runner=subprocess.run):
     """Copy an explicitly chosen public catalog with phone/workstation hash checks."""

@@ -36,6 +36,25 @@ class CatalogTests(unittest.TestCase):
             c,h=read_catalog(p)
             with self.assertRaisesRegex(ValueError,"1–50"):
                 make_request(c,h,[],0,True,True,False)
+
+    def test_catalogs_sorted_latest_first(self):
+        from catalog import discover_phone_catalogs
+        from subprocess import CompletedProcess
+        def fake_run(argv,**kwargs):
+            if argv[1]=="devices":
+                return CompletedProcess(argv,0,"List of devices attached\nabc123\tdevice\n","")
+            if "/sdcard/Download" in argv[4]:
+                return CompletedProcess(argv,0,
+                    "/sdcard/Download/neverklear-catalog-1796056188519.json\n"+
+                    "/sdcard/Download/neverklear-catalog-1796056188500.json\n"+
+                    "/sdcard/Download/private-messages.json\n","")
+            return CompletedProcess(argv,0,
+                    "/sdcard/Documents/neverklear-catalog-1796056188520.json\n","")
+        self.assertEqual(discover_phone_catalogs("abc123","adb",fake_run),[
+            "/sdcard/Documents/neverklear-catalog-1796056188520.json",
+            "/sdcard/Download/neverklear-catalog-1796056188519.json",
+            "/sdcard/Download/neverklear-catalog-1796056188500.json"])
+
     def test_untrusted_contacts_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             d=sample()
