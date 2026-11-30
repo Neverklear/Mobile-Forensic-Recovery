@@ -460,20 +460,39 @@ def main():
             value=serial_required()
             if value!=loaded_serial or case.get()!=loaded_case:
                 raise ValueError("Phone or case changed; reload conversations before acquiring")
-            ids=sorted(selected,key=int)
             chosen_range=range_scope()
             if loaded_scope!=(chosen_range,sms.get(),mms.get()):
                 raise ValueError("The date or message source selection changed; reload conversations first")
-            config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
-                                     media=media.get(),threads=ids,case=case.get(),
-                                     **chosen_range)
             known={r["thread_id"] for r in loaded_catalog["conversations"]}
-            if not set(ids).issubset(known):
-                raise ValueError("Selection changed; refresh conversations")
+            choice=acquire_mode.get()
+            if choice=="all":
+                if not known:
+                    raise ValueError("No accessible conversations in this date range")
+                config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+                        media=media.get(),case=case.get(),all_threads=True,
+                        **chosen_range)
+            elif choice in ("contact","manual"):
+                ids=sorted(selected,key=int)
+                if not ids:
+                    raise ValueError("Choose a contact or manually select a conversation first")
+                if not set(ids).issubset(known):
+                    raise ValueError("Selection changed; refresh conversations")
+                config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+                        media=media.get(),threads=ids,case=case.get(),**chosen_range)
+            else:
+                raise ValueError("Choose All conversations, Contact, or Manual acquisition")
             destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Cannot acquire",str(exc));return
-        status.set("Requesting selected messages from the phone. The phone never writes an MTP catalog/request file.")
+        if choice=="all" and not messagebox.askyesno(
+                "Confirm full acquisition",
+                f"Acquire ALL {len(known)} accessible conversations in the loaded date "
+                "and SMS/MMS scope? This can include sensitive messages and substantial "
+                "attachments. The phone will re-read the provider at acquisition time.",
+                default="no",parent=window):
+            return
+        status.set("Requesting "+("all available" if choice=="all" else "selected")+
+                   " message-provider records from the authorized phone...")
         def work():
             permission_state=restricted_rcs.probe(value)
             job=usb_bridge.acquire(value,config)
