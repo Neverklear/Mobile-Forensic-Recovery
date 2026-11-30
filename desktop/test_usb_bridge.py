@@ -1,7 +1,7 @@
 import base64,hashlib,json,unittest
 from unittest import mock
 from subprocess import CompletedProcess
-from usb_bridge import call,options,catalog,receive
+from usb_bridge import call,options,catalog,receive,contacts,check_contacts
 class DirectBridgeTests(unittest.TestCase):
     def fake(self,reply):
         def run(args,**kwargs):
@@ -24,6 +24,37 @@ class DirectBridgeTests(unittest.TestCase):
             options(all_threads=1)
         with self.assertRaises(ValueError):
             options(threads=[])
+
+    def test_contact_directory_does_not_request_messages(self):
+        raw=json.dumps({"schema":"neverklear.usb_contacts.v1","contacts":[
+            {"contact_id":"42","name":"Synthetic Person",
+             "numbers":["+1 555 000 0001"]}]}).encode("utf-8")
+        digest=hashlib.sha256(raw).hexdigest()
+        reply={"state":"ready","filename":"contacts-abc123.json","sha256":digest}
+        def fake_contacts_call(arguments,**kwargs):
+            self.assertEqual(arguments[7],"content://com.neverklear.mobileforensics.usb")
+            self.assertEqual(arguments[9],"contacts")
+            return self.fake(reply)(arguments,**kwargs)
+        data,verified=contacts("123",adb="adb",runner=fake_contacts_call,
+                              reader=lambda serial,filename:raw)
+        self.assertEqual(verified,digest)
+        self.assertEqual(data["contacts"][0]["name"],"Synthetic Person")
+        self.assertEqual(data["contacts"][0]["contact_id"],"42")
+
+    def test_bad_contact_directory_rejected_before_ui(self):
+        with self.assertRaisesRegex(ValueError,"Invalid or duplicate"):
+            check_contacts({"schema":"neverklear.usb_contacts.v1","contacts":[
+                {"contact_id":"42","name":"Synthetic","numbers":["1234567890"]},
+                {"contact_id":"42","name":"Duplicate","numbers":["9999999999"]}]})
+        with self.assertRaisesRegex(ValueError,"Invalid phone contacts"):
+            check_contacts({"schema":"wrong","contacts":[]})
+
+    def test_contact_catalog_options_fail_closed(self):
+        self.assertEqual(options(contact_id="42")["contact_id"],"42")
+        self.assertEqual(options(contact_id="42",threads=["12"])["threads"],["12"])
+        with self.assertRaises(ValueError):options(contact_id="42",all_threads=True)
+        with self.assertRaises(ValueError):options(contact_id="")
+        with self.assertRaises(ValueError):options(contact_id="0")
 
     def test_catalog_transfer_needs_no_file_dialog(self):
         raw=json.dumps({"schema":"neverklear.usb_catalog.v1","conversations":[
