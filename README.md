@@ -5,6 +5,9 @@
 A visible, owner-authorized Android logical export tool. No internet permission, root, default-SMS role switching, background service, device unlock, or private-app database access. The application uses Android's ordinary runtime permission and respects provider restrictions. It never modifies the source message store.
 
 ## Build
+
+On Windows, the recommended entrypoint is `powershell -File .\\scripts\\Build-Android.ps1` (or `.\\scripts\\Build-Android.ps1` from PowerShell). The script chooses JDK 17 and Gradle 9.3.1 from `%LOCALAPPDATA%\\Neverklear\\Development` when present, validates the versions, removes an old debug APK before building, and restores the original environment afterward. It deliberately does **not** reconfigure the global Java 23 / Gradle 8.13 toolchain used by other Neverklear games. If a build fails, **do not install the previous APK**: rerun after fixing the build. The command requires an already installed Android SDK Platform 37.0 and Build Tools 36.0.0.
+
 Install JDK 17, Gradle 9.3.1 and Android SDK platform 37 (Android Studio Panda 3 patch 1 or newer). Set ANDROID_HOME or local.properties. Run:
 ```powershell
 gradle --version
