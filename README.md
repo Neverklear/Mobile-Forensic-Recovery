@@ -117,3 +117,7 @@ The debug Android companion now exposes a restricted `ContentProvider.call` comm
 ## Direct USB client
 
 The desktop now has a debug-ADB client in `desktop/usb_bridge.py` that reads permitted date-scoped SMS/MMS conversation metadata and contact references from the installed companion, acquires explicitly selected conversation IDs into private app files and streams/hash-verifies the ZIP into a PC case folder. No phone/PC catalog/request JSON save dialogs. Phone operator grants Android SMS/Contacts permissions and switches on trusted desktop USB access once; this remains revocable. `adb run-as` only works with a debuggable APK, and this is not RCS-only extraction.
+
+## One-click derived PDF export
+
+`desktop/pdf_report.py` produces a readable grouped conversation report with case/device metadata, original SHA-256, UTC timestamps, source and identity limitations, and page numbers. It never edits the verified ZIP and checks the ZIP digest before/after; new PDFs cannot overwrite existing evidence. Install `desktop/requirements.txt` once for ReportLab. Unicode fonts are used when system fonts are available. A PDF is a **derived report**, not the raw original artifact.
