@@ -1,28 +1,37 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+}
+
 android {
-    namespace 'com.neverklear.mobileforensics'
-    compileSdk 37
+    namespace = 'com.neverklear.mobileforensics'
+    compileSdk = 37
+
     defaultConfig {
-        applicationId 'com.neverklear.mobileforensics'
-        minSdk 29
-        targetSdk 37
-        versionCode 1
-        versionName '0.1.0-alpha'
+        applicationId = 'com.neverklear.mobileforensics'
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = '0.1.0-alpha'
     }
+
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    buildTypes { release { minifyEnabled false } }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+        }
+    }
 }
 
-
-// Print the exact Android API calls deprecated by the compile SDK; do not suppress warnings.
-tasks.withType(JavaCompile).configureEach {
-    options.compilerArgs += ['-Xlint:deprecation']
-}
-
-// AndroidX Activity Result API replaces deprecated request/result callbacks.
 dependencies {
     implementation 'androidx.activity:activity:1.13.0'
+    implementation 'androidx.core:core:1.19.1'
+}
+
+// Expose deprecated Android SDK calls during Java compilation.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs += ['-Xlint:deprecation']
 }

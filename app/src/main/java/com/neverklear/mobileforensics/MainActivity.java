@@ -4,6 +4,9 @@ import android.Manifest;
 import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -48,10 +51,10 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(22), dp(22), dp(22));
-        root.setOnApplyWindowInsetsListener((v,i) -> {
-            android.graphics.Insets bars = i.getSystemWindowInsets();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(dp(22)+bars.left, dp(22)+bars.top, dp(22)+bars.right, dp(22)+bars.bottom);
-            return i;
+            return insets;
         });
         scroll.addView(root);
         setContentView(scroll);

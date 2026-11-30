@@ -1,0 +1,3 @@
+# 2026-11-30 — exact deprecation remediation
+
+Used targeted diagnostics on GitHub run 46436772271: -Xlint:deprecation identified legacy getSystemWindowInsets at MainActivity.java:35; --warning-mode all identified Groovy space assignment at app/build.gradle:3 and Gradle 10 removal risk. Converted layout-inset handling to AndroidX compatibility API and Groovy script properties to explicit assignment. Pinned stable AndroidX Activity 1.13.0 and Core 1.19.1. Retained SDK 37 / JDK 17 / Gradle 9.3.1. Documented independent upstream Android CLI and GitHub Actions warnings without suppressing them. New CI pending; no claim of device compatibility or forensic admissibility based on compilation.
