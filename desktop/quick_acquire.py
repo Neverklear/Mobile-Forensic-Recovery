@@ -685,8 +685,12 @@ def main():
                     ("enabled" if allowed else "restored to OS default")+
                     ". Prior catalog and selections cleared; reload conversations.")
             elif kind=="catalog":
+                try:
+                    current_range=range_scope()
+                except ValueError:
+                    current_range=None
                 if value[4]!=serial.get() or value[5]!=case.get() or value[2]!=(
-                        range_scope(),sms.get(),mms.get()):
+                        current_range,sms.get(),mms.get()):
                     status.set("Phone, case or date range changed during loading. Catalog discarded.")
                     continue
                 loaded_catalog=value[0]
