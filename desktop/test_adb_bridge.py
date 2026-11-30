@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 from zipfile import ZipFile
-from adb_bridge import parse_devices,validate_remote,pull_verified,sha256_file,device_sha256
+from adb_bridge import parse_devices,validate_remote,pull_verified,sha256_file,device_sha256,discover_exports
 
 
 class BridgeTests(unittest.TestCase):
@@ -97,6 +97,56 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(argv[4],"sha256sum '/sdcard/Download/a b.zip'")
             return CompletedProcess(argv,0,("a"*64)+"  /sdcard/Download/a b.zip\n","")
         self.assertEqual(device_sha256("abc","/sdcard/Download/a b.zip","adb",fake_run),"a"*64)
+
+
+    def test_discover_only_named_exports_in_downloads_or_documents(self):
+        calls=[]
+        def fake_run(argv,**kwargs):
+            calls.append(argv)
+            if argv[1]=="devices":
+                return CompletedProcess(argv,0,"List of devices attached\nabc123\tdevice\n","")
+            if argv[3]=="shell" and "/sdcard/Download" in argv[4]:
+                return CompletedProcess(argv,0,(
+                    "/sdcard/Download/neverklear-evidence-1796056188519.zip\n"
+                    "/sdcard/Download/other-personal-file.zip\n"
+                    "/sdcard/Download/neverklear-evidence-1796056188518.zip\n"
+                    "/sdcard/Download/neverklear-evidence-123.zip\n"),"")
+            if argv[3]=="shell" and "/sdcard/Documents" in argv[4]:
+                return CompletedProcess(argv,0,(
+                    "/sdcard/Documents/neverklear-evidence-1796056188520.zip\n"
+                    "/sdcard/Documents/not-an-export.zip\n"),"")
+            raise AssertionError(argv)
+        result=discover_exports("abc123",adb="adb",runner=fake_run)
+        self.assertEqual(result,[
+            "/sdcard/Documents/neverklear-evidence-1796056188520.zip",
+            "/sdcard/Download/neverklear-evidence-1796056188519.zip",
+            "/sdcard/Download/neverklear-evidence-1796056188518.zip",
+        ])
+        self.assertEqual(len(calls),3)
+        self.assertTrue(all("neverklear-evidence-*.zip" in c[4] for c in calls[1:]))
+
+    def test_discover_handles_missing_optional_documents_folder(self):
+        def fake_run(argv,**kwargs):
+            if argv[1]=="devices":
+                return CompletedProcess(argv,0,"List of devices attached\nabc123\tdevice\n","")
+            if argv[3]=="shell" and "/sdcard/Download" in argv[4]:
+                return CompletedProcess(argv,0,
+                    "/sdcard/Download/neverklear-evidence-1796056188519.zip\n","")
+            return CompletedProcess(argv,1,"","find: /sdcard/Documents: No such file or directory")
+        self.assertEqual(discover_exports("abc123",adb="adb",runner=fake_run),[
+            "/sdcard/Download/neverklear-evidence-1796056188519.zip"])
+
+    def test_discover_refuses_unexpected_device_and_io_errors(self):
+        def unauthorized(argv,**kwargs):
+            return CompletedProcess(argv,0,"List of devices attached\nother\tdevice\n","")
+        with self.assertRaisesRegex(RuntimeError,"authorized"):
+            discover_exports("abc123",adb="adb",runner=unauthorized)
+        def broken(argv,**kwargs):
+            if argv[1]=="devices":
+                return CompletedProcess(argv,0,"List of devices attached\nabc123\tdevice\n","")
+            return CompletedProcess(argv,1,"","permission denied")
+        with self.assertRaisesRegex(RuntimeError,"Failed to list"):
+            discover_exports("abc123",adb="adb",runner=broken)
 
     def test_mismatch_quarantine(self):
         with tempfile.TemporaryDirectory() as tmp:

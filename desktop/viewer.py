@@ -9,7 +9,7 @@ import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
 from contact_labels import load_labels, annotations
-from adb_bridge import list_devices, pull_verified, sha256_file
+from adb_bridge import list_devices, discover_exports, pull_verified, sha256_file
 from attachments import export_attachment
 import os
 from pathlib import Path
@@ -234,6 +234,7 @@ def main():
     root.minsize(760,500)
     state={}
     discovered=queue.Queue()
+    export_results=queue.Queue()
     usb_status=tk.StringVar(value="No ADB device selected.")
     page=0
     applied=("","")
@@ -243,7 +244,7 @@ def main():
     search=tk.StringVar()
     thread=tk.StringVar()
     connected_serial=tk.StringVar()
-    remote_zip=tk.StringVar(value="/sdcard/Download/neverklear-evidence.zip")
+    remote_zip=tk.StringVar(value="")
     selected_part=tk.StringVar()
     usb_approved=tk.BooleanVar(value=False)
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
@@ -317,6 +318,8 @@ def main():
         root.after(100,poll)
     def detect_usb_devices():
         usb_detect.config(state="disabled")
+        remote_zip.set("")
+        export_selector.configure(values=[])
         usb_status.set("Detecting connected, authorized Android devices...")
         def worker():
             try: discovered.put(list_devices())
@@ -336,6 +339,39 @@ def main():
             device_selector.configure(values=result)
             connected_serial.set(result[0] if len(result)==1 else "")
             usb_status.set(f"{len(result)} authorized device(s). Select the correct serial before transfer.")
+            if len(result)==1:
+                scan_phone_exports()
+        root.after(100,check)
+
+
+    def scan_phone_exports():
+        serial=connected_serial.get()
+        if not serial or serial not in device_selector["values"]:
+            messagebox.showerror("Select device","Detect and select an authorized Android device first.")
+            return
+        remote_zip.set("")
+        export_selector.configure(values=[])
+        export_find.config(state="disabled")
+        usb_status.set("Finding Neverklear exports in phone Download/Documents (no message contents read)...")
+        def worker():
+            try: export_results.put((serial, discover_exports(serial)))
+            except Exception as ex: export_results.put((serial,ex))
+        threading.Thread(target=worker,daemon=True).start()
+        def check():
+            try: origin,result=export_results.get_nowait()
+            except queue.Empty:
+                root.after(100,check)
+                return
+            export_find.config(state="normal")
+            if origin!=connected_serial.get():
+                usb_status.set("Device changed; scan the selected device again.")
+                return
+            if isinstance(result,Exception):
+                usb_status.set("Phone export discovery failed: "+str(result))
+                return
+            export_selector.configure(values=result)
+            usb_status.set(f"Found {len(result)} Neverklear export(s) on selected phone. Choose the correct ZIP; newest listed first.")
+            # Intentionally no automatic selection or transfer.
         root.after(100,check)
 
     def retrieve_usb():
@@ -347,6 +383,12 @@ def main():
             messagebox.showerror("Device required","Detect and select the authorized online device.")
             return
         remote=remote_zip.get().strip()
+        if not remote:
+            messagebox.showerror("Select export","Choose the exact phone ZIP from the discovered export list.")
+            return
+        if remote not in export_selector["values"]:
+            messagebox.showerror("Unknown export","Select a discovered ZIP for this device; rescan if needed.")
+            return
         exp=expected.get().strip().lower()
         if exp and not re.fullmatch(r"[0-9a-f]{64}",exp):
             messagebox.showerror("Invalid optional SHA-256","Enter 64 hex characters or leave blank to calculate automatically.")
@@ -469,8 +511,12 @@ def main():
     usb_detect=ttk.Button(usbrow,text="Detect devices",command=detect_usb_devices);usb_detect.pack(side="left")
     device_selector=ttk.Combobox(usbrow,textvariable=connected_serial,state="readonly",width=26,values=[])
     device_selector.pack(side="left",padx=8)
-    ttk.Label(usbrow,text="Phone ZIP path").pack(side="left")
-    ttk.Entry(usbrow,textvariable=remote_zip).pack(side="left",fill="x",expand=True,padx=8)
+    export_find=ttk.Button(usbrow,text="Find exports",command=scan_phone_exports)
+    export_find.pack(side="left",padx=6)
+    ttk.Label(usbrow,text="Phone export").pack(side="left")
+    export_selector=ttk.Combobox(usbrow,textvariable=remote_zip,state="readonly",values=[],width=50)
+    export_selector.pack(side="left",fill="x",expand=True,padx=8)
+    device_selector.bind("<<ComboboxSelected>>",lambda event: scan_phone_exports())
     usbrow2=ttk.Frame(usb);usbrow2.pack(fill="x",pady=4)
     ttk.Checkbutton(usbrow2,text="I confirm authorization to transfer this ZIP from this device",variable=usb_approved).pack(side="left")
     usb_pull=ttk.Button(usbrow2,text="Pull & verify ZIP",command=retrieve_usb);usb_pull.pack(side="right")

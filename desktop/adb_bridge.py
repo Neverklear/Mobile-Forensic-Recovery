@@ -15,6 +15,8 @@ import uuid
 
 REMOTE = re.compile(r"^/(?:sdcard|storage/emulated/0)/(?:Download|Documents)/[A-Za-z0-9][A-Za-z0-9 ._-]{0,180}\.zip$", re.IGNORECASE)
 DIGEST = re.compile(r"[A-Fa-f0-9]{64}\Z")
+EXPORT_FILENAME = re.compile(r"neverklear-evidence-[0-9]{13,20}\.zip\Z", re.IGNORECASE)
+EXPORT_DIRS = ("/sdcard/Download", "/sdcard/Documents")
 SERIAL = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 
 
@@ -47,6 +49,44 @@ def list_devices(adb=None, runner=subprocess.run):
         raise RuntimeError("ADB device enumeration failed")
     return parse_devices(proc.stdout)
 
+
+
+def discover_exports(serial, adb=None, runner=subprocess.run):
+    """Discover only named Neverklear exports in public device Download/Documents.
+
+    Discovery never reads any ZIP content or initiates a transfer. The operator
+    must explicitly select a resulting path and separately authorize its transfer.
+    """
+    if not isinstance(serial, str) or not SERIAL.fullmatch(serial):
+        raise ValueError("Invalid device serial")
+    adb = adb or adb_executable()
+    if serial not in list_devices(adb=adb, runner=runner):
+        raise RuntimeError("Selected device is not connected and authorized")
+    found = set()
+    for directory in EXPORT_DIRS:
+        # Fixed, shell-quoted pattern: never use arbitrary user-supplied shell code.
+        command = ("find " + directory +
+                   " -maxdepth 1 -type f -name 'neverklear-evidence-*.zip' -print")
+        try:
+            proc = runner([adb, "-s", serial, "shell", command],
+                          capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("Cannot list exports on the selected phone") from exc
+        if proc.returncode != 0:
+            if directory.endswith("/Documents") and "no such file or directory" in proc.stderr.lower():
+                continue
+            raise RuntimeError("Failed to list phone exports in " + directory)
+        for line in proc.stdout.splitlines():
+            path = line.strip()
+            if not path.startswith(directory + "/"):
+                continue
+            filename = path[len(directory)+1:]
+            if EXPORT_FILENAME.fullmatch(filename):
+                found.add(validate_remote(path))
+            if len(found)>200:
+                raise RuntimeError("Too many exports to display safely; archive older files first")
+    # The Android app names ZIPs with epoch milliseconds; newest shown first.
+    return sorted(found, key=lambda path:int(path.rsplit("/",1)[-1].split("-")[-1][:-4]), reverse=True)
 
 def sha256_file(path):
     h = hashlib.sha256()
