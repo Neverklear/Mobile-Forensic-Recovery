@@ -1,0 +1,3 @@
+# 017 — Authorized USB handoff gap (static finding)
+
+The initial desktop interface had no way to select an authorized ADB device and retrieve the export. Implemented one-file USB transfer to a new local destination, requiring explicit operator consent and the whole-file SHA-256 displayed on the Android device. Disallowed private storage and path traversal; no permissions, installs or phone deletions. Failed transfers are quarantined locally rather than accepted as evidence. Added four synthetic adapter tests, covering multi-device parsing, path restrictions, successful hash verification, no overwrites and mismatch quarantine. Real USB operation, Windows NTFS hardlink publication and OEM SAF file location need physical validation.

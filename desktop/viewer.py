@@ -9,6 +9,7 @@ import queue
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime, timezone
 from contact_labels import load_labels, annotations
+from adb_bridge import list_devices, pull_verified, sha256_file
 import os
 from pathlib import Path
 from zipfile import ZipFile
@@ -194,9 +195,11 @@ def report(manifest,records,digest,scope="All records",total=None,labels=None,la
 def main():
     root=tk.Tk()
     root.title("Neverklear Mobile Forensic Recovery — alpha viewer")
-    root.geometry("1080x720")
+    root.geometry("1080x800")
     root.minsize(760,500)
     state={}
+    discovered=queue.Queue()
+    usb_status=tk.StringVar(value="No ADB device selected.")
     page=0
     applied=("","")
     results=queue.Queue()
@@ -204,6 +207,9 @@ def main():
     expected=tk.StringVar()
     search=tk.StringVar()
     thread=tk.StringVar()
+    connected_serial=tk.StringVar()
+    remote_zip=tk.StringVar(value="/sdcard/Download/neverklear-evidence.zip")
+    usb_approved=tk.BooleanVar(value=False)
     ttk.Label(root,text="NEVERKLEAR  /  EVIDENCE REVIEW",font=("TkDefaultFont",18,"bold")).pack(padx=16,pady=12,anchor="w")
     bar=ttk.Frame(root);bar.pack(fill="x",padx=16)
     hashbar=ttk.Frame(root);hashbar.pack(fill="x",padx=16,pady=6)
@@ -247,12 +253,13 @@ def main():
             root.after(100,poll)
             return
         opener.config(state="normal")
+        usb_pull.config(state="normal")
         if isinstance(outcome,Exception):
             status.set("Verification failed. Do not rely on this archive.")
             messagebox.showerror("Cannot verify",type(outcome).__name__)
         else:
-            m,r,h,external_verified=outcome
-            state.update(manifest=m,records=r,digest=h,external_verified=external_verified)
+            m,r,h,external_verified,source_path=outcome
+            state.update(manifest=m,records=r,digest=h,external_verified=external_verified,source_path=source_path)
             apply_filters();save.config(state="normal");save_filtered.config(state="normal");label_button.config(state="normal");clear_button.config(state="normal")
     def open_file():
         p=filedialog.askopenfilename(filetypes=[("Evidence ZIP","*.zip")])
@@ -264,10 +271,62 @@ def main():
         state.clear();save.config(state="disabled");save_filtered.config(state="disabled");label_button.config(state="disabled");clear_button.config(state="disabled");render()
         opener.config(state="disabled");status.set("Verifying archive.")
         def worker():
-            try:results.put((*verify(p,exp or None),bool(exp)))
+            try:results.put((*verify(p,exp or None),bool(exp),p))
             except Exception as e:results.put(e)
         threading.Thread(target=worker,daemon=True).start()
         root.after(100,poll)
+    def detect_usb_devices():
+        usb_detect.config(state="disabled")
+        usb_status.set("Detecting connected, authorized Android devices...")
+        def worker():
+            try: discovered.put(list_devices())
+            except Exception as exc: discovered.put(exc)
+        threading.Thread(target=worker,daemon=True).start()
+        def check():
+            try: result=discovered.get_nowait()
+            except queue.Empty:
+                root.after(100,check)
+                return
+            usb_detect.config(state="normal")
+            if isinstance(result,Exception):
+                usb_status.set("ADB device detection failed: "+type(result).__name__)
+                connected_serial.set("")
+                device_selector.configure(values=[])
+                return
+            device_selector.configure(values=result)
+            connected_serial.set(result[0] if len(result)==1 else "")
+            usb_status.set(f"{len(result)} authorized device(s). Select the correct serial before transfer.")
+        root.after(100,check)
+
+    def retrieve_usb():
+        if not usb_approved.get():
+            messagebox.showerror("Authorization required","Confirm authorization for this particular device and transfer.")
+            return
+        serial=connected_serial.get()
+        if not serial or serial not in device_selector["values"]:
+            messagebox.showerror("Device required","Detect and select the authorized online device.")
+            return
+        remote=remote_zip.get().strip()
+        exp=expected.get().strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}",exp):
+            messagebox.showerror("Source hash required","Enter the SHA-256 shown on the phone after export.")
+            return
+        dst=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Evidence ZIP","*.zip")])
+        if not dst:return
+        if os.path.exists(dst):
+            messagebox.showerror("Destination exists","Select a new path; evidence files are never overwritten.")
+            return
+        state.clear();render()
+        save.config(state="disabled");save_filtered.config(state="disabled")
+        label_button.config(state="disabled");clear_button.config(state="disabled")
+        opener.config(state="disabled");usb_pull.config(state="disabled")
+        status.set("Pulling the named ZIP and checking source SHA-256...")
+        def worker():
+            try: results.put((*pull_verified(serial,remote,dst,exp,verify),True,dst))
+            except Exception as exc: results.put(exc)
+        threading.Thread(target=worker,daemon=True).start()
+        root.after(100,poll)
+
     def choose_labels():
         if not state:return
         p=filedialog.askopenfilename(filetypes=[("Contact label CSV","*.csv")])
@@ -293,6 +352,8 @@ def main():
                     query,tid=applied
                     records=filter_records(records,query,tid,state.get("labels"))
                     scope=f"Filtered subset: text={query!r}; thread={tid!r}"
+                if "source_path" in state and sha256_file(state["source_path"]) != state["digest"]:
+                    raise ValueError("Archive changed since verification; reopen and verify")
                 data=report(state["manifest"],records,state["digest"],scope,len(state["records"]),state.get("labels"),state.get("label_digest"),state.get("external_verified",False))
                 with open(p,"x",encoding="utf-8") as f:
                     created=True
@@ -317,6 +378,18 @@ def main():
     label_bar=ttk.Frame(root);label_bar.pack(fill="x",padx=16)
     label_button=ttk.Button(label_bar,text="Load contact labels CSV",command=choose_labels,state="disabled");label_button.pack(side="left")
     clear_button=ttk.Button(label_bar,text="Clear labels",command=clear_labels,state="disabled");clear_button.pack(side="left",padx=8)
+    usb=ttk.LabelFrame(root,text="USB / ADB — authorized export transfer only",padding=8)
+    usb.pack(fill="x",padx=16,pady=6)
+    usbrow=ttk.Frame(usb);usbrow.pack(fill="x")
+    usb_detect=ttk.Button(usbrow,text="Detect devices",command=detect_usb_devices);usb_detect.pack(side="left")
+    device_selector=ttk.Combobox(usbrow,textvariable=connected_serial,state="readonly",width=26,values=[])
+    device_selector.pack(side="left",padx=8)
+    ttk.Label(usbrow,text="Phone ZIP path").pack(side="left")
+    ttk.Entry(usbrow,textvariable=remote_zip).pack(side="left",fill="x",expand=True,padx=8)
+    usbrow2=ttk.Frame(usb);usbrow2.pack(fill="x",pady=4)
+    ttk.Checkbutton(usbrow2,text="I confirm authorization to transfer this ZIP from this device",variable=usb_approved).pack(side="left")
+    usb_pull=ttk.Button(usbrow2,text="Pull & verify ZIP",command=retrieve_usb);usb_pull.pack(side="right")
+    ttk.Label(usb,textvariable=usb_status).pack(anchor="w")
     ttk.Label(root,textvariable=status,wraplength=1000).pack(padx=16,pady=8,anchor="w")
     root.mainloop()
 

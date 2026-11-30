@@ -30,3 +30,7 @@ For a local verification-only summary without displaying message contents, run `
 ## Deprecation regression checks
 
 The build enforces Java compiler warnings as errors (`-Xlint:deprecation -Werror`) and treats Gradle deprecations as failures (`--warning-mode fail`) on both CI and the Windows build script. Run 46437513452 on source commit 16085d7645c83d4124469b0ab7e2de8f2a04a357 already built successfully without either source-level warning under `--warning-mode all`; the new strict flags require independent retesting. SDK Manager CLI and third-party GitHub Actions Node.js warnings are separate external tooling warnings, not silently ignored.
+
+## USB workstation handoff
+
+The desktop viewer now detects connected, authorized ADB devices and can retrieve **only a specifically named ZIP** already created by the companion app in the phone Download or Documents folder. The technician confirms authorization and enters the original SHA-256 displayed on the phone. The USB bridge does not install applications, change permissions, read private messages, or delete device files. Failed/mismatched transfers remain as clearly named local partial files for quarantine. A verified transfer is published without overwriting existing files. The workstation must use protected local case storage. Source export, permission and completeness still require actual device tests; this is not a way around READ_SMS restrictions.
