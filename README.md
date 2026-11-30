@@ -26,3 +26,7 @@ See docs/VALIDATION.md and LOGS/ERRORS. Do not commit customer data, case metada
 
 
 For a local verification-only summary without displaying message contents, run `python desktop/verify_archive.py path/to/archive.zip --sha256 EXPECTED_DIGEST`. An independent digest is optional, but without it only internal archive consistency is checked. Exit 2 means verification failed. Do not send case output to public CI or GitHub.
+
+## Deprecation regression checks
+
+The build enforces Java compiler warnings as errors (`-Xlint:deprecation -Werror`) and treats Gradle deprecations as failures (`--warning-mode fail`) on both CI and the Windows build script. Run 46437513452 on source commit 16085d7645c83d4124469b0ab7e2de8f2a04a357 already built successfully without either source-level warning under `--warning-mode all`; the new strict flags require independent retesting. SDK Manager CLI and third-party GitHub Actions Node.js warnings are separate external tooling warnings, not silently ignored.

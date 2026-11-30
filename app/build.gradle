@@ -33,5 +33,5 @@ dependencies {
 
 // Expose deprecated Android SDK calls during Java compilation.
 tasks.withType(JavaCompile).configureEach {
-    options.compilerArgs += ['-Xlint:deprecation']
+    options.compilerArgs += ['-Xlint:deprecation', '-Werror']
 }

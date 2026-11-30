@@ -1,0 +1,3 @@
+# 2026-11-30 — strict source/build deprecation gates
+
+After verified clean build (run 46437513452, commit 16085d7645c83d4124469b0ab7e2de8f2a04a357), strengthened future builds: javac now uses -Xlint:deprecation plus -Werror; Gradle 9.3.1 uses --warning-mode fail in CI and the local Windows build script. These checks fail compilation on new compiler warnings or Gradle deprecations. Existing SDK 37 and source functionality unchanged; no warnings disabled. Exact upstream SDK Manager and GitHub Actions runtime notices still appear outside Gradle's own compilation warning mechanism. CI retest pending.
