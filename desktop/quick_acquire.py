@@ -167,123 +167,109 @@ def main():
         count.set(f"{len(selected)} selected • {len(loaded_catalog.get('conversations',[]))} available")
     table.bind("<Double-1>",toggle)
     table.bind("<Return>",toggle)
-    def choose_by_contact():
-        if acquire_mode.get()!="contact":return
-        index=[]  # legacy picker replaced by phone contacts-only directory
-        if not index:
-            messagebox.showinfo("No matched contacts",
-                "No contact-number references were found in the current date-scoped catalog. "
-                "Grant Contacts permission on the phone if names are missing, then reload.",
-                parent=window)
+    def show_phone_contacts(rows,source_serial):
+        """Select a phone-book contact BEFORE querying any message catalog."""
+        if source_serial!=serial.get():
+            messagebox.showerror("Phone changed","Reconnect and refresh the phone contacts.")
             return
         dialog=tk.Toplevel(window)
-        dialog.title("Select contacts · current date range")
-        dialog.geometry("760x525")
+        dialog.title("Choose one phone contact (no messages loaded yet)")
+        dialog.geometry("780x520")
         dialog.transient(window)
         dialog.grab_set()
-        ttk.Label(dialog,text="Choose saved contacts or numbers from the loaded conversation catalog.",
+        ttk.Label(dialog,text="Select one phone contact to load only its conversations.",
                   font=("TkDefaultFont",11,"bold")).pack(anchor="w",padx=12,pady=(12,4))
-        ttk.Label(dialog,text="Names are unverified device labels; each number stays separate. "
-                  "Selecting a contact exports matching full conversation threads, "
-                  "which may also include other participants.",
-                  wraplength=730).pack(anchor="w",padx=12)
+        ttk.Label(dialog,text="This list comes from the phone's Contacts provider only. "
+                  "No conversation catalog has been loaded.",
+                  wraplength=740).pack(anchor="w",padx=12)
         term=tk.StringVar()
-        search_row=ttk.Frame(dialog);search_row.pack(fill="x",padx=12,pady=8)
-        ttk.Label(search_row,text="Find contact").pack(side="left")
-        ttk.Entry(search_row,textvariable=term).pack(side="left",fill="x",expand=True,padx=8)
-        inner=ttk.Frame(dialog);inner.pack(fill="both",expand=True,padx=12)
-        choices=tk.Listbox(inner,selectmode="extended",exportselection=False)
-        scrollbar=ttk.Scrollbar(inner,orient="vertical",command=choices.yview)
-        choices.configure(yscrollcommand=scrollbar.set)
+        searchbar=ttk.Frame(dialog);searchbar.pack(fill="x",padx=12,pady=8)
+        ttk.Label(searchbar,text="Find contact").pack(side="left")
+        entry=ttk.Entry(searchbar,textvariable=term)
+        entry.pack(side="left",fill="x",expand=True,padx=8)
+        inside=ttk.Frame(dialog);inside.pack(fill="both",expand=True,padx=12)
+        listing=tk.Listbox(inside,selectmode="browse",exportselection=False)
+        scrollbar=ttk.Scrollbar(inside,orient="vertical",command=listing.yview)
+        listing.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right",fill="y")
-        choices.pack(side="left",fill="both",expand=True)
+        listing.pack(side="left",fill="both",expand=True)
         shown=[]
-        checked=set()
-        def remember(_=None):
-            # Extended Listbox selection is local to the filtered view;
-            # preserve explicitly selected entries across search changes.
-            checked.difference_update(shown)
-            checked.update(shown[i] for i in choices.curselection())
         def refresh(*_):
-            nonlocal shown
-            previous=set(shown)
-            current={shown[i] for i in choices.curselection()}
-            checked.difference_update(previous)
-            checked.update(current)
-            visible=matching_contacts(index,term.get())
-            # Use object identity so duplicate display labels stay distinct.
-            locations={id(row):i for i,row in enumerate(index)}
-            shown=[locations[id(row)] for row in visible]
-            choices.delete(0,"end")
-            for position,row in zip(shown,visible):
-                choices.insert("end",f'{row["name"]}  |  {row["address"]}  '
-                              f'|  {len(row["threads"])} thread(s)')
-                if position in checked:
-                    choices.selection_set(choices.size()-1)
+            shown.clear()
+            listing.delete(0,"end")
+            query=term.get().casefold().strip()
+            for row in rows:
+                text=row["name"]+" | "+", ".join(row["numbers"])
+                if query and query not in text.casefold():continue
+                shown.append(row)
+                listing.insert("end",text[:240])
         term.trace_add("write",refresh)
         refresh()
-        def apply():
-            remember()
-            try:
-                ids,_=selected_contact_threads(index,sorted(checked))
-                if not ids:
-                    raise ValueError("No matching conversations")
-            except ValueError as exc:
-                messagebox.showerror("Contact selection",str(exc),parent=dialog)
+        def use_contact(_=None):
+            selection=listing.curselection()
+            if not selection:return
+            if source_serial!=serial.get():
+                messagebox.showerror("Phone changed","Refresh phone contacts.",parent=dialog)
                 return
-            # The phone's own number may appear as an MMS participant. A
-            # multi-address catalog row alone does not prove a group chat.
-            # Replace any prior selection; a contact-scoped export must not
-            # silently include threads selected during another investigation.
-            selected.clear()
-            selected.update(ids)
-            authorization.set(False)
-            search.set("")  # Show all chosen threads for explicit review.
-            display_rows()
-            status.set(f"Selected ONLY {len(ids)} conversation(s) for the chosen contact number(s). "
-                       "Review them and re-confirm acquisition authorization.")
+            item=shown[selection[0]]
             dialog.destroy()
-        bottom_row=ttk.Frame(dialog);bottom_row.pack(fill="x",padx=12,pady=12)
-        ttk.Button(bottom_row,text="Use only these contacts",command=apply).pack(side="right")
-        ttk.Button(bottom_row,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
-        ttk.Label(bottom_row,text="Ctrl/Shift-click to choose multiple entries.").pack(side="left")
+            load_catalog(contact_id=item["contact_id"],contact_name=item["name"])
+        listing.bind("<Double-1>",use_contact)
+        entry.focus_set()
+        footer=ttk.Frame(dialog);footer.pack(fill="x",padx=12,pady=12)
+        ttk.Button(footer,text="Load this contact's conversations",
+                   command=use_contact).pack(side="right")
+        ttk.Button(footer,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
+
     actions=ttk.Frame(browser);actions.pack(fill="x")
-    instruction=tk.StringVar(value="All accessible conversations in the chosen date range will be acquired.")
+    instruction=tk.StringVar(value="Load ALL to view everything, or ONE contact to load only matching threads.")
     ttk.Label(actions,textvariable=instruction).pack(side="left")
-    contact_button=ttk.Button(actions,text="Choose contact(s)…",command=choose_by_contact,
-                              state="disabled")
-    contact_button.pack(side="left",padx=12)
     def clear_selection():
         selected.clear()
         authorization.set(False)
         display_rows()
     def select_visible():
-        # Explicitly replace the selection; never exceed 50 or add hidden rows.
         selected.clear()
         selected.update(table.get_children()[:50])
         authorization.set(False)
         display_rows()
+    def switch_to_manual():
+        if acquire_mode.get()!="all" or not loaded_catalog:
+            messagebox.showerror("Load all first","Manual thread selection follows Load ALL.")
+            return
+        acquire_mode.set("manual")
+        selected.clear()
+        authorization.set(False)
+        instruction.set("Double-click individual loaded threads to select up to 50.")
+        start_button.configure(text="Acquire selected")
+        clear_button.configure(state="normal")
+        visible_button.configure(state="normal")
+        manual_button.configure(state="disabled")
+        display_rows()
+    manual_button=ttk.Button(actions,text="Manual selection (optional)",
+                             command=switch_to_manual,state="disabled")
+    manual_button.pack(side="left",padx=8)
     clear_button=ttk.Button(actions,text="Clear selection",command=clear_selection,state="disabled")
     clear_button.pack(side="right")
     visible_button=ttk.Button(actions,text="Select first 50 visible",
                               command=select_visible,state="disabled")
     visible_button.pack(side="right",padx=8)
-    def on_mode_change():
-        # Never carry an old contact/manual selection into a different scope.
+    def set_acquisition_mode(mode,contact_name=None):
+        acquire_mode.set(mode)
         selected.clear()
         authorization.set(False)
-        kind=acquire_mode.get()
-        contact_button.configure(state="normal" if kind=="contact" else "disabled")
-        clear_button.configure(state="normal" if kind=="manual" else "disabled")
-        visible_button.configure(state="normal" if kind=="manual" else "disabled")
-        if kind=="all":
-            instruction.set("All accessible conversations in the chosen date range will be acquired.")
-            start_button.configure(text="Acquire all conversations")
-        elif kind=="contact":
-            instruction.set("Choose one or more contacts; only their matching threads will be acquired.")
-            start_button.configure(text="Acquire contact conversations")
+        clear_button.configure(state="disabled")
+        visible_button.configure(state="disabled")
+        manual_button.configure(state="normal" if mode=="all" else "disabled")
+        if mode=="all":
+            start_button.configure(text="Acquire ALL conversations")
+            source_label.set("Loaded: ALL available conversations in the selected date range.")
+            instruction.set("All accessible conversations in this date range will be acquired.")
+        elif mode=="contact":
+            start_button.configure(text="Acquire ONLY selected contact")
+            source_label.set("Loaded only conversations for: "+str(contact_name))
+            instruction.set("Only the selected contact's matching conversations will be acquired.")
         else:
-            instruction.set("Double-click individual conversations to select them (up to 50).")
             start_button.configure(text="Acquire selected")
         display_rows()
     acquisition=ttk.LabelFrame(window,text="4  ·  Acquire, verify, and export",padding=8)
