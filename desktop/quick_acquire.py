@@ -397,11 +397,27 @@ def main():
         background(work)
     def load_phone_contacts():
         """Independent entry point: phone address book only, no SMS/MMS catalog."""
+        nonlocal loaded_catalog,loaded_scope,loaded_serial,loaded_case
+        nonlocal loaded_contact_id,loaded_contact_name
         try:
             value=serial_required()
             range_scope()  # Validate dates before offering contact selection.
         except Exception as exc:
             messagebox.showerror("Contact search",str(exc));return
+        loaded_catalog={}
+        loaded_scope=None
+        loaded_serial=None
+        loaded_case=None
+        loaded_contact_id=None
+        loaded_contact_name=None
+        selected.clear()
+        authorization.set(False)
+        search.set("")
+        display_rows()
+        manual_button.configure(state="disabled")
+        clear_button.configure(state="disabled")
+        visible_button.configure(state="disabled")
+        source_label.set("CONTACT path: fetching phonebook ONLY (no messages loaded).")
         status.set("Loading the phone's contacts only. No message conversations requested.")
         def work():
             usb_bridge.call(value,"ping")
@@ -455,6 +471,12 @@ def main():
                     state=restricted_rcs.set_access(value,True)
                     emit("rcs_access_changed",(value,True,before,state))
             result,digest,raw=usb_bridge.catalog(value,opts)
+            if contact_id is not None and (
+                    result.get("contact_scoped") is not True or
+                    result.get("contact_id") != contact_id):
+                raise ValueError("Phone did not return the explicitly requested contact-scoped catalog")
+            if contact_id is None and result.get("contact_scoped"):
+                raise ValueError("Unexpected contact-scoped catalog in Load ALL mode")
             dest=destination_folder/("neverklear-usb-catalog-"+uuid.uuid4().hex+".json")
             with open(dest,"xb") as output:
                 output.write(raw);output.flush();os.fsync(output.fileno())
@@ -475,8 +497,14 @@ def main():
                 raise ValueError("The date or message source selection changed; reload conversations first")
             choice=acquire_mode.get()
             plan=acquisition_plan(choice,loaded_catalog,selected)
-            if choice=="contact" and not loaded_contact_id:
-                raise ValueError("Choose a phone contact first; no contact-specific conversation was loaded")
+            if choice=="contact":
+                if not loaded_contact_id or loaded_catalog.get("contact_scoped") is not True:
+                    raise ValueError("Choose a phone contact first; no contact-specific conversation was loaded")
+                if loaded_catalog.get("contact_id")!=loaded_contact_id:
+                    raise ValueError("Contact mismatch; reload from the phone")
+                expected={row["thread_id"] for row in loaded_catalog["conversations"]}
+                if selected!=expected:
+                    raise ValueError("Contact thread selection changed; reload that contact")
             config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
                     media=media.get(),threads=plan["threads"],
                     all_threads=plan["all_threads"],case=case.get(),
@@ -657,6 +685,10 @@ def main():
                     ("enabled" if allowed else "restored to OS default")+
                     ". Prior catalog and selections cleared; reload conversations.")
             elif kind=="catalog":
+                if value[4]!=serial.get() or value[5]!=case.get() or value[2]!=(
+                        range_scope(),sms.get(),mms.get()):
+                    status.set("Phone, case or date range changed during loading. Catalog discarded.")
+                    continue
                 loaded_catalog=value[0]
                 loaded_scope=value[2]
                 loaded_serial=value[4]
