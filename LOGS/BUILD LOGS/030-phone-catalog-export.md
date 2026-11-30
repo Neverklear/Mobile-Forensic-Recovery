@@ -1,0 +1,3 @@
+# 031 — On-device SMS/MMS catalog export for planned PC acquisition
+Date: 2026-11-30
+Adds explicit opt-in, owner-authorized catalog JSON export through Android SAF Download/Documents. Catalog contains SMS/MMS Telephony thread IDs, participant phone numbers and optional READ_CONTACTS PhoneLookup display names; no message bodies or attachment bytes. The user must select file destination on the phone. A readback SHA-256 verifies local write. Source/coverage disclaimer explicitly excludes private RCS-only threads. App fails on missing permission, unsupported provider or oversize JSON, no silent all-history fallback. CI Android build and physical Pixel listing test remain required. Catalog sensitivity and retention must be handled under case custody.

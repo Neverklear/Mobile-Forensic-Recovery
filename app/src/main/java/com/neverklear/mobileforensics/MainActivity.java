@@ -36,7 +36,8 @@ public final class MainActivity extends ComponentActivity {
     private static final int[] RECENT_DAYS={7,30,90,365,0};
     private int chosenDays=30;
     private boolean chosenMmsBinary;
-    private Button start, cancel, permission, findConversations, clearConversations, contactPermission;
+    private Button start, cancel, permission, findConversations, clearConversations, contactPermission, exportCatalog;
+    private boolean catalogPending, catalogRunning;
     private TextView conversationScopeLabel;
     private final Set<Long> selectedThreads=new LinkedHashSet<>();
     private final Map<String,String> selectedContactLabels=new LinkedHashMap<>();
@@ -86,6 +87,9 @@ public final class MainActivity extends ComponentActivity {
                         "Contact labels permitted; tap Select conversations to refresh names. Only selected participant labels are exported.":
                         "Contact access denied. Conversation IDs and raw numbers remain available.");
             });
+    private final ActivityResultLauncher<Intent> catalogLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result ->
+                    handleCatalogResult(result.getResultCode(),result.getData()));
     private final ActivityResultLauncher<Intent> documentLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result ->
                     handleDocumentResult(result.getResultCode(),result.getData()));
@@ -181,6 +185,10 @@ public final class MainActivity extends ComponentActivity {
             }
         });
         root.addView(contactPermission);
+        exportCatalog=new Button(this);
+        exportCatalog.setText("Save conversation catalog for PC (no message bodies)");
+        exportCatalog.setOnClickListener(v -> chooseCatalogDestination());
+        root.addView(exportCatalog);
         permission = new Button(this); permission.setText("Request message access");
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
@@ -196,6 +204,64 @@ public final class MainActivity extends ComponentActivity {
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
     private boolean hasContactAccess() { return checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED; }
+
+    private void chooseCatalogDestination() {
+        if(running || catalogRunning || catalogPending || pending || scanningConversations)return;
+        if(!consent.isChecked() || !hasAccess() ||
+           !CaseReference.valid(caseReference.getText().toString().trim())){
+            status.setText("Valid case ID, authorization and SMS permission are required to list metadata.");
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Share SMS/MMS catalog metadata")
+            .setMessage("Export read-only conversation identifiers and participants to a local JSON file for selecting conversations on the desktop. No message bodies or attachments. Names are included only if contacts permission was granted. Numbers and names are still private case data. This cannot list RCS-only Google Messages private chats.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Choose local file",(dialog,which)->{
+                Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json")
+                    .putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                    .putExtra(Intent.EXTRA_TITLE,"neverklear-catalog-"+System.currentTimeMillis()+".json");
+                catalogPending=true;
+                try {catalogLauncher.launch(intent);}
+                catch(RuntimeException e){catalogPending=false;status.setText("Catalog picker unavailable.");}
+            }).show();
+    }
+
+    private void handleCatalogResult(int code,Intent data) {
+        if(!catalogPending)return;
+        catalogPending=false;
+        if(code!=RESULT_OK || data==null || data.getData()==null){
+            status.setText("Catalog save cancelled.");return;
+        }
+        Uri dest=data.getData();
+        String authority=dest.getAuthority();
+        if(!"com.android.externalstorage.documents".equals(authority) &&
+           !"com.android.providers.downloads.documents".equals(authority)){
+            status.setText("Choose device Downloads/Documents for catalog transfer; cloud provider rejected.");
+            return;
+        }
+        if(!consent.isChecked() || !hasAccess() || !CaseReference.valid(
+                caseReference.getText().toString().trim())){
+            status.setText("Authorization, case ID or SMS permission is no longer valid.");
+            return;
+        }
+        final String caseId=caseReference.getText().toString().trim();
+        final boolean names=hasContactAccess();
+        catalogRunning=true;
+        exportCatalog.setEnabled(false);
+        status.setText("Writing conversation metadata catalog. No message bodies are read...");
+        new Thread(()->{
+            String outcome;
+            try { outcome=ConversationCatalog.write(getApplicationContext(),dest,caseId,names); }
+            catch(Exception ex){outcome="Catalog export failed ("+ex.getClass().getSimpleName()+"). Destination may contain incomplete data.";}
+            final String result=outcome;
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                catalogRunning=false;exportCatalog.setEnabled(true);
+                status.setText(result);
+            });
+        },"catalog-export").start();
+    }
 
     private void scanConversations() {
         if(running || pending || scanningConversations)return;
@@ -272,7 +338,7 @@ public final class MainActivity extends ComponentActivity {
         super.onSaveInstanceState(state);
     }
     private void choose() {
-        if(running || pending) return;
+        if(running || pending || catalogPending || catalogRunning) return;
         if(!consent.isChecked() || (!sms.isChecked()&&!mms.isChecked()) || !hasAccess() || !CaseReference.valid(caseReference.getText().toString().trim())) {
             status.setText("A valid case reference, consent, at least one source, and Android message permission are required."); return;
         }
@@ -317,7 +383,7 @@ public final class MainActivity extends ComponentActivity {
         final String acknowledgedUtc=Instant.now().toString();
         start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
         dateWindow.setEnabled(false); mmsBinary.setEnabled(false);
-        findConversations.setEnabled(false);clearConversations.setEnabled(false);contactPermission.setEnabled(false);
+        findConversations.setEnabled(false);clearConversations.setEnabled(false);contactPermission.setEnabled(false);exportCatalog.setEnabled(false);
         caseReference.setEnabled(false);
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -341,7 +407,7 @@ public final class MainActivity extends ComponentActivity {
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
                 dateWindow.setEnabled(true); mmsBinary.setEnabled(mms.isChecked());
                 findConversations.setEnabled(true);clearConversations.setEnabled(true);
-                contactPermission.setEnabled(true);
+                contactPermission.setEnabled(true);exportCatalog.setEnabled(true);
                 caseReference.setEnabled(true);
                 cancel.setEnabled(false); progress.setVisibility(View.GONE);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

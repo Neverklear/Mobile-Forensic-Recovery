@@ -24,8 +24,9 @@ final class ConversationIndex {
         final long id;
         final String display;
         final Map<String,String> labels;
-        ThreadInfo(long id,String display,Map<String,String> labels) {
-            this.id=id;this.display=display;this.labels=labels;
+        final List<String> addresses;
+        ThreadInfo(long id,String display,Map<String,String> labels,List<String> addresses) {
+            this.id=id;this.display=display;this.labels=labels;this.addresses=addresses;
         }
     }
     private final ContentResolver resolver;
@@ -98,12 +99,14 @@ final class ConversationIndex {
                 String recipientIds=value(cursor,"recipient_ids");
                 Map<String,String> labels=new LinkedHashMap<>();
                 List<String> display=new ArrayList<>();
+                List<String> addresses=new ArrayList<>();
                 if(recipientIds!=null) {
                     String[] split=recipientIds.trim().split("\\s+");
                     for(int index=0;index<split.length && index<MAX_ADDRESSES_PER_THREAD;index++) {
                         String address=canonicalAddress(split[index]);
                         if(address==null)continue;
                         String name=contactName(address);
+                        addresses.add(address);
                         if(name!=null)labels.put(address,name);
                         display.add(name==null?address:name+" ("+address+")");
                     }
@@ -111,7 +114,7 @@ final class ConversationIndex {
                 String text=display.isEmpty()?"Participants unavailable":String.join(", ",display);
                 if(recipientIds!=null && recipientIds.trim().split("\\s+").length>MAX_ADDRESSES_PER_THREAD)
                     text+=", ... (more recipients)";
-                found.add(new ThreadInfo(id,"Conversation #"+id+" — "+text,labels));
+                found.add(new ThreadInfo(id,"Conversation #"+id+" — "+text,labels,addresses));
             }
         }
         return found;

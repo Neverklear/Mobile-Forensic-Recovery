@@ -85,3 +85,7 @@ This is **not an RCS importer**. RCS-only history in Google Messages can be miss
 ## RCS interchange review (external source only)
 
 The desktop viewer now has an **Import external RCS JSON** button. It validates `docs/RCS-INTERCHANGE.md`, hashes the unchanged source JSON, and explicitly marks messages as *externally asserted* RCS records, not as messages recovered by our Pixel app. Authenticity, completeness and protocol identity are not attested. This is separate from Google's fully managed Android Enterprise forward RCS archival event API.
+
+## Authorized conversation catalog for desktop selection
+
+The Android UI now offers **Save conversation catalog for PC (no message bodies)**. After on-device permission and consent, it reads only the SMS/MMS conversation/thread index with optionally matched phone contact names, writes `neverklear-catalog-<epoch>.json` to a user-chosen local Download/Documents document, and verifies the complete file's SHA-256 readback. The catalog includes thread IDs, participant numbers/names, case reference, device/API and explicit RCS coverage warnings but no message bodies. This is a privacy-sensitive plaintext metadata file; store in protected local case storage. The export never changes provider messages or Google Messages defaults. The desktop catalog selector and scoped acquisition request workflow are being added separately. SMS/MMS thread index capability remains subject to physical Pixel confirmation.
