@@ -133,3 +133,7 @@ The streamlined desktop now accepts optional precise **From/Through** local date
 ## Start the streamlined Windows application
 
 After updating and installing the debuggable Android companion once, double-click **Launch-Neverklear.cmd** in the repository root. It detects an installed Python runtime, installs the optional PDF reporting package if absent, and starts the default single-window USB acquisition workflow. On the phone, initially grant READ_SMS/optional READ_CONTACTS and enable **Allow trusted USB desktop acquisition** (revoke when finished). Thereafter, the PC handles metadata preview, selected SMS/MMS ZIP and verified PDF without manually saving device catalog/request files. The UI also provides **Open case folder** and **Import authorized RCS JSON**, explicitly marked as external and unverified. No historical private RCS-only messages are acquired through this USB route.
+
+## Windows USB metadata transfer fix (fileno)
+
+Direct USB catalog transfer uses an OS-backed temporary binary stream, not `io.BytesIO`, because Windows `subprocess.Popen(stdout=...)` needs a real file handle. The temporary catalog is bounded and SHA-256 checked before it is accepted. This fix is desktop-only; an already-installed current debug APK does not need reinstalling for this issue.

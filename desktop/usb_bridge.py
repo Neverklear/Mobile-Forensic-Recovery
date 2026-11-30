@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import uuid
 from datetime import datetime,timezone
 from adb_bridge import adb_executable,list_devices,sha256_file
@@ -106,9 +107,18 @@ def catalog(serial,config,adb=None,runner=subprocess.run,reader=None):
     if not isinstance(name,str) or not CATALOG.fullmatch(name) or not isinstance(sha,str) or not DIGEST.fullmatch(sha):
         raise ValueError("Invalid phone metadata location or digest")
     if reader is None:
-        import io
-        output=io.BytesIO();private_file(serial,name,output,adb);raw=output.getvalue()
-    else:raw=reader(serial,name)
+        # subprocess.Popen(stdout=...) requires an OS-backed writable handle.
+        # BytesIO has no fileno(), causing the Windows 'fileno' error.
+        # Keep the temporary catalog off the case directory until verified.
+        with tempfile.TemporaryFile(mode="w+b") as output:
+            private_file(serial,name,output,adb)
+            output.flush()
+            if output.tell()>8*1024*1024:
+                raise ValueError("Phone catalog exceeds 8 MiB")
+            output.seek(0)
+            raw=output.read(8*1024*1024+1)
+    else:
+        raw=reader(serial,name)
     if len(raw)>8*1024*1024 or hashlib.sha256(raw).hexdigest()!=sha:
         raise ValueError("Phone catalog SHA-256 or size invalid")
     parsed=json.loads(raw.decode("utf-8"))
