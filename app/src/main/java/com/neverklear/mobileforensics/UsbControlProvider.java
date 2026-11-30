@@ -201,26 +201,48 @@ public final class UsbControlProvider extends ContentProvider {
         return order;
     }
     private Map<String,Preview> scan(String providerUri,boolean mms,long since,long until)throws Exception {
+        return scan(providerUri,mms,since,until,null);
+    }
+    private Map<String,Preview> scan(String providerUri,boolean mms,long since,long until,
+            Set<String> onlyThreads)throws Exception {
         Map<String,Preview> result=new HashMap<>();
+        if(onlyThreads!=null && onlyThreads.isEmpty())return result;
         String[] fields=mms?
                 new String[]{"_id","thread_id","date","sub"}:
                 new String[]{"thread_id","date","body","address"};
         long threshold=mms?since/1000:since;
-        String selection=since==0?null:"date >= ?";
-        String[] args=since==0?null:new String[]{Long.toString(threshold)};
+        String threadFilter=null;
+        List<String> threadArgs=new ArrayList<>();
+        if(onlyThreads!=null) {
+            if(onlyThreads.size()>50)
+                throw new IllegalArgumentException("Too many contact threads");
+            String[] holders=new String[onlyThreads.size()];
+            Arrays.fill(holders,"?");
+            threadFilter="thread_id IN ("+String.join(",",holders)+")";
+            threadArgs.addAll(onlyThreads);
+        }
+        String selection=threadFilter;
+        List<String> values=new ArrayList<>(threadArgs);
+        if(since>0) {
+            selection=(selection==null?"":selection+" AND ")+"date >= ?";
+            values.add(Long.toString(threshold));
+        }
         if(until>0) {
             selection=(selection==null?"":selection+" AND ")+"date < ?";
-            long end=mms?(until+999)/1000:until;
-            args=since==0?new String[]{Long.toString(end)}:
-                    new String[]{Long.toString(threshold),Long.toString(end)};
+            values.add(Long.toString(mms?(until+999)/1000:until));
         }
         Cursor cursor;
         try {
             cursor=context().getContentResolver().query(Uri.parse(providerUri),fields,
-                    selection,args,"date DESC");
+                    selection,values.isEmpty()?null:values.toArray(new String[0]),"date DESC");
         }catch(IllegalArgumentException exception){
-            // OEMs may not support a date selection; continue with local row guards.
-            cursor=context().getContentResolver().query(Uri.parse(providerUri),fields,
+            // For selected contacts, never fall back to reading unrelated
+            // conversation bodies when an OEM rejects combined filters.
+            if(onlyThreads!=null)
+                cursor=context().getContentResolver().query(Uri.parse(providerUri),fields,
+                    threadFilter,threadArgs.toArray(new String[0]),null);
+            else
+                cursor=context().getContentResolver().query(Uri.parse(providerUri),fields,
                     null,null,null);
         }
         if(cursor==null)throw new IOException("Messaging provider unavailable for "+providerUri);
@@ -232,6 +254,7 @@ public final class UsbControlProvider extends ContentProvider {
                 String thread=val(c,"thread_id");
                 String timestamp=val(c,"date");
                 if(thread==null || !thread.matches("[1-9][0-9]{0,17}") ||
+                   (onlyThreads!=null && !onlyThreads.contains(thread)) ||
                    !recent(timestamp,since,until,mms))continue;
                 Preview item=result.computeIfAbsent(thread,key->new Preview());
                 item.count++;
