@@ -14,7 +14,7 @@ PACKAGE="com.neverklear.mobileforensics"
 URI="content://"+PACKAGE+".usb"
 SERIAL=re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 CATALOG=re.compile(r"catalog-[A-Za-z0-9_.-]{1,128}\.json\Z")
-CONTACTS=re.compile(r"contacts-[A-Za-z0-9_.-]{1,128}\\.json\\Z")
+CONTACTS=re.compile(r"contacts-[A-Za-z0-9_.-]{1,128}\.json\Z")
 EVIDENCE=re.compile(r"evidence-[a-f0-9-]{36}\.zip\Z")
 DIGEST=re.compile(r"[0-9a-f]{64}\Z")
 RESPONSE=re.compile(r"payload=([A-Za-z0-9_-]+)")
