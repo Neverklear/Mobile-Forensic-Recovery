@@ -93,3 +93,7 @@ The Android UI now offers **Save conversation catalog for PC (no message bodies)
 ## Phone review of desktop-planned acquisitions
 
 The Android app now imports a local `neverklear.acquisition_request.v1` JSON via **Load desktop selection request**. It validates case, device model/API, 1–50 thread IDs, date/media selections and live provider thread membership. It refuses any unavailable selected ID rather than falling back to all messages. An on-screen confirmation only fills the UI and **clears the prior consent checkbox**. The operator must review, reacknowledge authorization, and explicitly choose where to export. No RCS-only data is acquired by this request format.
+
+## Desktop metadata catalog transfer and request handoff
+
+The desktop catalog module can list only `neverklear-catalog-<epoch>.json` files in the authorized phone's Downloads/Documents, pull one with phone-side/workstation SHA-256 equality and preserve the source catalog in the protected case folder, then push a selected `neverklear-request-<UUID>.json` to public phone Downloads with whole-file readback comparison. This is **not** a hidden acquisition: the operator must select/authorize the catalog and request, then review and approve the request within the phone app before exporting data. No SMS/MMS/RCS body is transferred by the catalog/request handoff.
