@@ -35,7 +35,9 @@ def contact_index(catalog):
                 addresses[address] = set()
             if name:
                 addresses[address].add(name)
-        is_group = len(addresses) > 1
+        # Source MMS participants can include the handset's own number.
+        # Multiple observed addresses alone are NOT proof of a group chat.
+        is_group = row.get("group_conversation_confirmed") is True
         for address, names in addresses.items():
             if address not in contacts:
                 contacts[address] = {"address": address, "names": set(),
