@@ -113,6 +113,9 @@ def catalog(serial,config,adb=None,runner=subprocess.run,reader=None):
         with tempfile.TemporaryFile(mode="w+b") as output:
             private_file(serial,name,output,adb)
             output.flush()
+            # Seek to EOF explicitly: Windows child handle offsets are not
+            # guaranteed to advance Python's buffered file position.
+            output.seek(0,os.SEEK_END)
             if output.tell()>8*1024*1024:
                 raise ValueError("Phone catalog exceeds 8 MiB")
             output.seek(0)

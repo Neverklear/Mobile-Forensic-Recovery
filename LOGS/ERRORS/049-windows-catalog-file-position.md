@@ -1,0 +1,2 @@
+# 049 — Windows temporary file positioning after ADB subprocess
+2026-11-30: Follow-up to the fileno fix. On Windows, subprocess standard-output handle duplication does not guarantee the parent buffered file object's current position reflects the child's write offset. Explicitly seek to EOF before enforcing the 8 MiB cap, then seek back to BOF for reading. This prevents accepting a zero-length apparent catalog from a nonempty file. No Android APK changes.
