@@ -36,7 +36,8 @@ public final class MainActivity extends ComponentActivity {
     private static final int[] RECENT_DAYS={7,30,90,365,0};
     private int chosenDays=30;
     private boolean chosenMmsBinary;
-    private Button start, cancel, permission, findConversations, clearConversations, contactPermission, exportCatalog;
+    private Button start, cancel, permission, findConversations, clearConversations, contactPermission, exportCatalog, loadRequest;
+    private boolean requestPending, requestLoading;
     private boolean catalogPending, catalogRunning;
     private TextView conversationScopeLabel;
     private final Set<Long> selectedThreads=new LinkedHashSet<>();
@@ -87,6 +88,9 @@ public final class MainActivity extends ComponentActivity {
                         "Contact labels permitted; tap Select conversations to refresh names. Only selected participant labels are exported.":
                         "Contact access denied. Conversation IDs and raw numbers remain available.");
             });
+    private final ActivityResultLauncher<Intent> requestLauncher=registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result ->
+                    handleRequestResult(result.getResultCode(),result.getData()));
     private final ActivityResultLauncher<Intent> catalogLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result ->
                     handleCatalogResult(result.getResultCode(),result.getData()));
@@ -189,6 +193,10 @@ public final class MainActivity extends ComponentActivity {
         exportCatalog.setText("Save conversation catalog for PC (no message bodies)");
         exportCatalog.setOnClickListener(v -> chooseCatalogDestination());
         root.addView(exportCatalog);
+        loadRequest=new Button(this);
+        loadRequest.setText("Load desktop selection request (approve on phone)");
+        loadRequest.setOnClickListener(v -> selectRequest());
+        root.addView(loadRequest);
         permission = new Button(this); permission.setText("Request message access");
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
@@ -204,6 +212,82 @@ public final class MainActivity extends ComponentActivity {
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
     private boolean hasContactAccess() { return checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED; }
+
+    private void selectRequest(){
+        if(running || pending || catalogPending || catalogRunning ||
+           requestPending || requestLoading || scanningConversations)return;
+        if(!hasAccess()) {status.setText("SMS permission needed before reviewing request.");return;}
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+            .putExtra(Intent.EXTRA_LOCAL_ONLY,true);
+        requestPending=true;
+        try{requestLauncher.launch(intent);}
+        catch(RuntimeException ex){requestPending=false;status.setText("Request picker unavailable.");}
+    }
+    private void handleRequestResult(int result,Intent intent){
+        if(!requestPending)return;
+        requestPending=false;
+        if(result!=RESULT_OK || intent==null || intent.getData()==null){
+            status.setText("No request selected.");return;
+        }
+        Uri uri=intent.getData();String authority=uri.getAuthority();
+        if(!"com.android.externalstorage.documents".equals(authority) &&
+           !"com.android.providers.downloads.documents".equals(authority)){
+            status.setText("Select a device-local Downloads/Documents JSON request.");return;
+        }
+        requestLoading=true;loadRequest.setEnabled(false);
+        status.setText("Checking desktop request against current SMS/MMS conversation index...");
+        new Thread(()->{
+            AcquisitionRequest parsed=null;Exception failure=null;
+            Map<String,String> names=new LinkedHashMap<>();
+            try{
+                parsed=AcquisitionRequest.read(getApplicationContext(),uri);
+                List<ConversationIndex.ThreadInfo> listed=
+                    new ConversationIndex(getApplicationContext(),hasContactAccess()).list();
+                Set<Long> valid=new LinkedHashSet<>();
+                for(ConversationIndex.ThreadInfo thread:listed){
+                    valid.add(thread.id);
+                    if(parsed.ids.contains(thread.id))names.putAll(thread.labels);
+                }
+                if(!valid.containsAll(parsed.ids))
+                    throw new IllegalArgumentException("Some selected IDs are unavailable; no fallback");
+            }catch(Exception e){failure=e;}
+            final AcquisitionRequest request=parsed;
+            final Exception issue=failure;
+            final Map<String,String> labels=names;
+            runOnUiThread(()->{
+                requestLoading=false;if(isDestroyed())return;
+                loadRequest.setEnabled(true);
+                if(issue!=null){
+                    status.setText("Request rejected ("+issue.getClass().getSimpleName()+
+                        "); no settings changed. Confirm the catalog came from this phone.");
+                    return;
+                }
+                new AlertDialog.Builder(this).setTitle("Review desktop-selected acquisition")
+                    .setMessage("Case: "+request.caseId+
+                        "\nConversations: "+request.ids.size()+
+                        "\nDate range: "+(request.days==0?"all accessible dates":"last "+request.days+" days")+
+                        "\nSMS: "+request.sms+" | MMS: "+request.mms+
+                        "\nMMS media: "+request.media+
+                        "\nCatalog SHA-256 (reference only): "+request.catalogSha+
+                        "\nRCS-only history is NOT included. Applying only fills controls; you must separately confirm consent and export.")
+                    .setNegativeButton("Reject",null)
+                    .setPositiveButton("Apply selection",(dialog,which)->{
+                        selectedThreads.clear();selectedThreads.addAll(request.ids);
+                        selectedContactLabels.clear();selectedContactLabels.putAll(labels);
+                        caseReference.setText(request.caseId);
+                        sms.setChecked(request.sms);mms.setChecked(request.mms);
+                        mmsBinary.setChecked(request.media);
+                        for(int i=0;i<RECENT_DAYS.length;i++)
+                            if(RECENT_DAYS[i]==request.days)dateWindow.setSelection(i);
+                        chosenDays=request.days;consent.setChecked(false);
+                        conversationScopeLabel.setText(request.ids.size()+
+                            " PC-selected conversation(s). Confirm authorization to proceed.");
+                        status.setText("Selections loaded, not acquired. Check consent and choose export destination.");
+                    }).show();
+            });
+        },"request-validation").start();
+    }
 
     private void chooseCatalogDestination() {
         if(running || catalogRunning || catalogPending || pending || scanningConversations)return;
@@ -338,7 +422,7 @@ public final class MainActivity extends ComponentActivity {
         super.onSaveInstanceState(state);
     }
     private void choose() {
-        if(running || pending || catalogPending || catalogRunning) return;
+        if(running || pending || catalogPending || catalogRunning || requestPending || requestLoading) return;
         if(!consent.isChecked() || (!sms.isChecked()&&!mms.isChecked()) || !hasAccess() || !CaseReference.valid(caseReference.getText().toString().trim())) {
             status.setText("A valid case reference, consent, at least one source, and Android message permission are required."); return;
         }
@@ -383,7 +467,7 @@ public final class MainActivity extends ComponentActivity {
         final String acknowledgedUtc=Instant.now().toString();
         start.setEnabled(false); consent.setEnabled(false); sms.setEnabled(false); mms.setEnabled(false);
         dateWindow.setEnabled(false); mmsBinary.setEnabled(false);
-        findConversations.setEnabled(false);clearConversations.setEnabled(false);contactPermission.setEnabled(false);exportCatalog.setEnabled(false);
+        findConversations.setEnabled(false);clearConversations.setEnabled(false);contactPermission.setEnabled(false);exportCatalog.setEnabled(false);loadRequest.setEnabled(false);
         caseReference.setEnabled(false);
         permission.setEnabled(false); cancel.setEnabled(true); progress.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -407,7 +491,7 @@ public final class MainActivity extends ComponentActivity {
                 sms.setEnabled(true); mms.setEnabled(true); permission.setEnabled(true);
                 dateWindow.setEnabled(true); mmsBinary.setEnabled(mms.isChecked());
                 findConversations.setEnabled(true);clearConversations.setEnabled(true);
-                contactPermission.setEnabled(true);exportCatalog.setEnabled(true);
+                contactPermission.setEnabled(true);exportCatalog.setEnabled(true);loadRequest.setEnabled(true);
                 caseReference.setEnabled(true);
                 cancel.setEnabled(false); progress.setVisibility(View.GONE);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
