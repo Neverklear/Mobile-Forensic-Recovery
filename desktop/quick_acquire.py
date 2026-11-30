@@ -19,6 +19,7 @@ from pdf_report import export_pdf
 from rcs_import import import_rcs
 import restricted_rcs
 from contact_selection import contact_index,matching_contacts,selected_contact_threads
+from acquisition_modes import acquisition_plan
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -463,30 +464,17 @@ def main():
             chosen_range=range_scope()
             if loaded_scope!=(chosen_range,sms.get(),mms.get()):
                 raise ValueError("The date or message source selection changed; reload conversations first")
-            known={r["thread_id"] for r in loaded_catalog["conversations"]}
             choice=acquire_mode.get()
-            if choice=="all":
-                if not known:
-                    raise ValueError("No accessible conversations in this date range")
-                config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
-                        media=media.get(),case=case.get(),all_threads=True,
-                        **chosen_range)
-            elif choice in ("contact","manual"):
-                ids=sorted(selected,key=int)
-                if not ids:
-                    raise ValueError("Choose a contact or manually select a conversation first")
-                if not set(ids).issubset(known):
-                    raise ValueError("Selection changed; refresh conversations")
-                config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
-                        media=media.get(),threads=ids,case=case.get(),**chosen_range)
-            else:
-                raise ValueError("Choose All conversations, Contact, or Manual acquisition")
+            plan=acquisition_plan(choice,loaded_catalog,selected)
+            config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
+                    media=media.get(),threads=plan["threads"],
+                    all_threads=plan["all_threads"],case=case.get(),**chosen_range)
             destination_folder=folder()
         except Exception as exc:
             messagebox.showerror("Cannot acquire",str(exc));return
         if choice=="all" and not messagebox.askyesno(
                 "Confirm full acquisition",
-                f"Acquire ALL {len(known)} accessible conversations in the loaded date "
+                f"Acquire ALL {plan['count']} accessible conversations in the loaded date "
                 "and SMS/MMS scope? This can include sensitive messages and substantial "
                 "attachments. The phone will re-read the provider at acquisition time.",
                 default="no",parent=window):
