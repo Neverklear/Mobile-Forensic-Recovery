@@ -16,6 +16,7 @@ from adb_bridge import default_import_folder
 from conversation_ui import (labels_from_manifest,summarize_threads,preview,moment)
 from viewer import verify
 from pdf_report import export_pdf
+from rcs_import import import_rcs
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -160,6 +161,8 @@ def main():
                    command=lambda:save_pdf(),state="disabled")
     pdf_button.pack(side="right",padx=9)
     ttk.Button(buttons,text="Open prior verified ZIP",command=lambda:open_prior()).pack(side="right",padx=7)
+    ttk.Button(buttons,text="Import authorized RCS JSON",command=lambda:open_rcs()).pack(side="right",padx=7)
+    ttk.Button(buttons,text="Open case folder",command=lambda:open_folder()).pack(side="right",padx=7)
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -323,7 +326,31 @@ def main():
             conversations.selection_set(0)
             show_thread()
         pdf_button.configure(state="normal")
-        status.set(f"Verified {len(rows)} records. Saved evidence ZIP: {path}. SHA-256: {digest}. Review, then export PDF.")
+        if meta.get("source_kind")=="external_rcs_interchange":
+            status.set(f"Imported {len(rows)} externally claimed RCS records from {path}. "
+                       f"Input JSON SHA-256: {digest}. Source authenticity and RCS classification NOT verified.")
+        else:
+            status.set(f"Verified {len(rows)} accessible SMS/MMS records. Evidence ZIP: {path}. "
+                       f"SHA-256: {digest}. Review, then export PDF.")
+    def open_folder():
+        try:
+            path=folder()
+            if os.name=="nt":os.startfile(str(path))
+            else:subprocess.Popen(["xdg-open",str(path)])
+        except Exception as exc:messagebox.showerror("Case folder",str(exc))
+    def open_rcs():
+        path=filedialog.askopenfilename(title="Select independently acquired RCS interchange",
+              filetypes=[("Neverklear RCS JSON","*.json")])
+        if not path:return
+        if not messagebox.askyesno("RCS source limitations",
+              "This reads an external, already acquired RCS interchange JSON. "
+              "We cannot independently verify its protocol identity, source authenticity "
+              "or completeness. Continue?"):
+            return
+        def worker():
+            metadata,rows,digest=import_rcs(path)
+            emit("acquired",(Path(path),metadata,rows,digest))
+        background(worker)
     def open_prior():
         path=filedialog.askopenfilename(title="Open an existing Neverklear evidence ZIP",
                filetypes=[("Neverklear ZIP","*.zip")])

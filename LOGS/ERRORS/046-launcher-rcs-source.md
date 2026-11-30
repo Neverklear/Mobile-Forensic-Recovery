@@ -1,0 +1,2 @@
+# 046 — One-window launcher and clearly separated RCS inputs
+Date 2026-11-30. Added Windows Launch-Neverklear.cmd that checks Python and installs ReportLab if missing, then launches default one-screen GUI. Added Open case folder and Import authorized RCS JSON actions on main screen; the latter cannot be misrepresented as directly acquired phone RCS, and PDF metadata/disclaimer distinguishes external RCS source from verified SMS/MMS ZIP. Existing source hashes remain checked. Windows GUI/ReportLab installation test pending; Android bridge needs physical Pixel test.

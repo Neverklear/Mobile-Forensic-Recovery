@@ -45,10 +45,14 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
         fontSize=9,leading=13,spaceAfter=7,splitLongWords=True))
     styles.add(ParagraphStyle(name="NKMeta",fontName=font,
         fontSize=8,leading=11,textColor=colors.HexColor("#555555"),spaceAfter=4))
-    story=[Paragraph("NEVERKLEAR | CONVERSATION REPORT",styles["NKTitle"]),
-       Paragraph("Derived from a verified Android logical export. Original records and archive "
-                 "are unmodified. This report is not proof of complete SMS/MMS or RCS history, "
-                 "device ownership, source authenticity, or court admissibility.",styles["NKBody"])]
+    external=manifest.get("source_kind")=="external_rcs_interchange"
+    title="NEVERKLEAR | EXTERNAL RCS REPORT" if external else "NEVERKLEAR | CONVERSATION REPORT"
+    disclaimer=("Derived from externally supplied interchange JSON. The claimed RCS protocol, "
+                "participant identity, source authenticity and completeness have NOT been independently verified."
+                if external else
+                "Derived from a verified Android SMS/MMS logical export. Original source remains unchanged. "
+                "This is not proof of complete conversation history, identity, or court admissibility.")
+    story=[Paragraph(title,styles["NKTitle"]),Paragraph(disclaimer,styles["NKBody"])]
     def para(text,style="NKBody"):
         return Paragraph(escape(str(text)).replace("\n","<br/>"),styles[style])
     for text in (
@@ -59,10 +63,11 @@ def export_pdf(destination,manifest,records,archive_sha256,source_path,extra_lab
         "SMS count: "+str(manifest.get("sms_count","?"))+
           " | MMS count: "+str(manifest.get("mms_count","?"))+
           " | displayed records: "+str(len(records)),
-        "Verified source ZIP SHA-256: "+archive_sha256,
+        ("Imported RCS JSON SHA-256: " if external else "Verified source ZIP SHA-256: ")+archive_sha256,
         "Report generated UTC: "+datetime.now(timezone.utc).isoformat(),
         "Saved contact names are convenience labels; not independently verified identities.",
-        "RCS-only messages are not recovered by Android's public SMS/MMS provider."
+        ("External source protocol claims are not independently attested." if external else
+         "RCS-only messages are not recovered by Android's public SMS/MMS provider.")
     ):story.append(para(text,"NKMeta"))
     labels=labels_from_manifest(manifest)
     if extra_labels:labels.update(extra_labels)
