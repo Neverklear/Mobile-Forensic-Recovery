@@ -266,45 +266,100 @@ public final class UsbControlProvider extends ContentProvider {
                 .put("sha256",sha256(file));
     }
 
-    /** Match on the phone; only matching thread metadata leaves the device.
-     *  Canonical thread recipients are preferred; SMS/MMS address previews
-     *  are fallback when provider canonical recipients are unavailable.
-     *  The latter may contain the handset's own number and must be checked.
+    /** Lightweight discovery: thread/contact identifiers and timestamps only.
+     *  Does not retrieve message body text, MMS subjects, attachments or
+     *  previews from conversations outside the chosen contact.
      */
-    private Set<String> threadsForContact(String contactId,
-            Map<String,Preview> smsFound,Map<String,Preview> mmsFound,
-            ConversationIndex resolver)throws Exception {
+    private Cursor metadataQuery(String providerUri,String[] fields,boolean mms,
+            Bounds range)throws Exception {
+        long threshold=mms?range.start/1000:range.start;
+        long until=mms?(range.end==0?0:(range.end+999)/1000):range.end;
+        String where=range.start==0?null:"date >= ?";
+        List<String> values=new ArrayList<>();
+        if(range.start>0)values.add(Long.toString(threshold));
+        if(range.end>0) {
+            where=(where==null?"":where+" AND ")+"date < ?";
+            values.add(Long.toString(until));
+        }
+        Cursor cursor;
+        try {
+            cursor=context().getContentResolver().query(Uri.parse(providerUri),
+                    fields,where,values.isEmpty()?null:values.toArray(new String[0]),
+                    "date DESC");
+        }catch(IllegalArgumentException exception) {
+            // Only lightweight metadata is being read here; still apply
+            // on-device date guards before accepting an ID.
+            cursor=context().getContentResolver().query(Uri.parse(providerUri),
+                    fields,null,null,null);
+        }
+        if(cursor==null)throw new IOException("Message metadata provider unavailable");
+        return cursor;
+    }
+
+    private Set<String> discoverContactThreads(String contactId,boolean sms,boolean mms,
+            Bounds range,ConversationIndex resolver)throws Exception {
         Set<String> wanted=PhoneContactIndex.numbers(context(),contactId);
-        Set<String> available=new LinkedHashSet<>(orderedObservedThreads(smsFound,mmsFound));
-        Map<String,Set<String>> recipients=new HashMap<>();
+        Set<String> ids=new LinkedHashSet<>();
+        Set<String> canonicalKnown=new HashSet<>();
         try {
             for(ConversationIndex.ThreadInfo info:resolver.list()) {
                 String id=Long.toString(info.id);
-                if(!available.contains(id))continue;
-                Set<String> numbers=recipients.computeIfAbsent(id,key->new LinkedHashSet<>());
-                numbers.addAll(info.addresses);
+                if(!info.addresses.isEmpty())canonicalKnown.add(id);
+                for(String address:info.addresses) {
+                    if(PhoneContactIndex.matches(address,wanted)) {
+                        ids.add(id);
+                        break;
+                    }
+                }
             }
         }catch(Exception ignored) {
-            // Some Android providers omit canonical recipients. Keep a
-            // controlled fallback without sending unrelated catalog rows.
+            // OEM thread indexes may be incomplete; read only recipient/date
+            // metadata for fallback discovery below.
         }
-        Set<String> matches=new LinkedHashSet<>();
-        for(String id:available) {
-            Set<String> observed=recipients.get(id);
-            if(observed==null || observed.isEmpty()) {
-                observed=new LinkedHashSet<>();
-                Preview sms=smsFound.get(id),mms=mmsFound.get(id);
-                if(sms!=null)observed.addAll(sms.addresses);
-                if(mms!=null)observed.addAll(mms.addresses);
-            }
-            for(String address:observed) {
-                if(PhoneContactIndex.matches(address,wanted)) {
-                    matches.add(id);
-                    break;
+        if(sms) {
+            try(Cursor cursor=metadataQuery("content://sms",
+                    new String[]{"thread_id","date","address"},false,range)) {
+                int rows=0;
+                while(cursor.moveToNext()) {
+                    if(++rows>MAX_CATALOG_RECORDS)
+                        throw new IOException("SMS metadata exceeds safety limit");
+                    String id=val(cursor,"thread_id");
+                    if(id==null || !id.matches("[1-9][0-9]{0,17}") ||
+                            !recent(val(cursor,"date"),range.start,range.end,false))
+                        continue;
+                    if(PhoneContactIndex.matches(val(cursor,"address"),wanted))
+                        ids.add(id);
                 }
             }
         }
-        return matches;
+        if(mms) {
+            Map<String,Preview> sampled=new HashMap<>();
+            try(Cursor cursor=metadataQuery("content://mms",
+                    new String[]{"_id","thread_id","date"},true,range)) {
+                int rows=0;
+                while(cursor.moveToNext()) {
+                    if(++rows>MAX_CATALOG_RECORDS)
+                        throw new IOException("MMS metadata exceeds safety limit");
+                    String id=val(cursor,"thread_id");
+                    if(id==null || !id.matches("[1-9][0-9]{0,17}") ||
+                            !recent(val(cursor,"date"),range.start,range.end,true))
+                        continue;
+                    if(ids.contains(id) || canonicalKnown.contains(id))continue;
+                    Preview preview=sampled.computeIfAbsent(id,key->new Preview());
+                    sampleMmsAddresses(val(cursor,"_id"),preview);
+                    for(String address:preview.addresses) {
+                        if(PhoneContactIndex.matches(address,wanted)) {
+                            ids.add(id);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if(ids.size()>50)
+            throw new IllegalArgumentException(
+                "This contact maps to more than 50 conversation threads; narrow the dates");
+        return ids;
     }
 
     private JSONObject catalog(JSONObject options)throws Exception {
