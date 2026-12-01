@@ -203,21 +203,8 @@ def main():
         value=", ".join(names) or "Participants unresolved"
         if len(people)>4:value+=" (+more)"
         return value
-    def display_rows(*_):
-        table.delete(*table.get_children())
-        rowids.clear()
-        term=search.get().casefold().strip()
-        for row in loaded_catalog.get("conversations",[]):
-            tid=row["thread_id"]
-            summary=label(row)
-            preview_text=str(row.get("preview") or "")
-            if term and term not in (tid+" "+summary+" "+preview_text).casefold():continue
-            values=("ALL" if acquire_mode.get()=="all" else
-                    "☑" if tid in selected else "☐",summary,
-                    row.get("sms_count",0),row.get("mms_count",0),
-                    str(row.get("last_utc",""))[:19],preview_text[:140])
-            table.insert("","end",iid=tid,values=values)
-            rowids[tid]=row
+    def update_selection_stats():
+        # Search affects only what's visible, never the acquisition scope.
         rows=loaded_catalog.get("conversations",[])
         available=len(rows)
         mode=acquire_mode.get()
@@ -239,6 +226,23 @@ def main():
             acquire_button_text.set(
                 f"Acquire all {chosen}" if mode=="all"
                 else f"Acquire {chosen} selected")
+
+    def display_rows(*_):
+        table.delete(*table.get_children())
+        rowids.clear()
+        term=search.get().casefold().strip()
+        for row in loaded_catalog.get("conversations",[]):
+            tid=row["thread_id"]
+            summary=label(row)
+            preview_text=str(row.get("preview") or "")
+            if term and term not in (tid+" "+summary+" "+preview_text).casefold():continue
+            values=("ALL" if acquire_mode.get()=="all" else
+                    "☑" if tid in selected else "☐",summary,
+                    row.get("sms_count",0),row.get("mms_count",0),
+                    str(row.get("last_utc",""))[:19],preview_text[:140])
+            table.insert("","end",iid=tid,values=values)
+            rowids[tid]=row
+        update_selection_stats()
     search.trace_add("write",display_rows)
     def jump_to_checked():
         if not selected:
@@ -273,8 +277,8 @@ def main():
         authorization.set(False)
         if table.exists(tid):
             table.set(tid,"check","☑" if tid in selected else "☐")
-        count.set(f"{len(selected)} selected • {len(known)} available")
-        progress_detail.set("Selection changed. Reconfirm acquisition authorization.")
+        update_selection_stats()
+        status.set("Conversation selection updated. Review the count and confirm authorization again.")
 
     def toggle(_=None):
         tid=table.focus()
@@ -1253,10 +1257,16 @@ def main():
                 navigation.select(acquire_tab)
                 navigation.select(review_tab)
                 navigation.select(acquire_tab)
-                # Verify the smaller, responsive workbench remains navigable.
+            # Validate progressive disclosure and real, visible acquisition
+            # controls on compact laptop-sized windows, without any ADB data.
+            for width,height in ((1100,720),(1250,780)):
+                window.geometry(f"{width}x{height}")
+                window.update_idletasks()
                 assert len(navigation.tabs())==2
-                assert start_button.winfo_exists()
-            window.update_idletasks()
+                assert start_button.winfo_ismapped(), "Acquire button hidden"
+                assert table.winfo_height()>130, "Conversation table squeezed"
+                assert not activity.winfo_ismapped(), "Idle progress wastes space"
+                assert not exact.winfo_ismapped(), "Custom dates visible by default"
             print("NEVERKLEAR_UI_THEME_SMOKE_OK",flush=True)
             window.destroy()
         window.after(250,smoke_ui)
