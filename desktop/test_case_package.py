@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from case_package import export_case_package, verify_case_package
+from case_package import export_case_package, verify_case_package, human_message_time
 from adb_bridge import sha256_file
 
 
@@ -74,6 +74,30 @@ class CasePackageTests(unittest.TestCase):
             self.assertIn("  MMS_and_Pictures.html", sums)
             self.assertEqual(sha256_file(source), digest)
             self.assertTrue(stages)
+
+    def test_readable_local_and_utc_time_retains_raw_in_evidence(self):
+        record={"source":"mms","thread_id":"1","timestamp_unit":"seconds",
+                "date":"1795552212"}
+        readable=human_message_time(record)
+        self.assertIn("2026",readable)
+        self.assertIn("UTC",readable)
+        self.assertIn("workstation local",readable)
+        self.assertNotIn("1795552212",readable)
+        self.assertIn("Time unavailable",human_message_time(
+            {"timestamp_unit":"unknown","date":"not-a-timestamp"}))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source,_,_=self.fixture(root)
+            package=export_case_package(source,root)
+            texts=(package/"Text_Messages.html").read_text(encoding="utf-8")
+            mms=(package/"MMS_and_Pictures.html").read_text(encoding="utf-8")
+            for report in (texts,mms):
+                self.assertNotIn("Raw timestamp:",report)
+                self.assertIn("workstation local",report)
+                self.assertIn("Source entry",report)
+            self.assertIn("1700000000",str((package/"Evidence"/"Original_Acquisition.zip").stat().st_size) if False else
+                __import__("zipfile").ZipFile(package/"Evidence"/"Original_Acquisition.zip").read(
+                    "mms/0/message.json").decode("utf-8"))
 
     def test_verify_package_detects_media_modification_or_unlisted_file(self):
         with tempfile.TemporaryDirectory() as name:
