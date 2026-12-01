@@ -77,18 +77,18 @@ class ThemeController:
         bg, fg, panel = colors["bg"], colors["fg"], colors["panel"]
         border, accent = colors["border"], colors["accent"]
         st.configure(".", font=("Segoe UI", 10), background=bg, foreground=fg)
-        st.configure("TFrame", background=bg)
+        st.configure("TFrame", background=panel)
         st.configure("Header.TFrame", background=panel)
-        st.configure("TLabel", background=bg, foreground=fg)
+        st.configure("TLabel", background=panel, foreground=fg)
         st.configure("Brand.TLabel", background=panel, foreground=accent,
                      font=("Segoe UI Semibold", 12))
         st.configure("Title.TLabel", background=panel, foreground=fg,
                      font=("Segoe UI Semibold", 21))
         st.configure("Subtitle.TLabel", background=panel, foreground=colors["muted"],
                      font=("Segoe UI", 10))
-        st.configure("Muted.TLabel", background=bg, foreground=colors["muted"])
+        st.configure("Muted.TLabel", background=panel, foreground=colors["muted"])
         st.configure("Status.TLabel", background=panel, foreground=colors["muted"])
-        st.configure("Section.TLabel", background=bg, foreground=accent,
+        st.configure("Section.TLabel", background=panel, foreground=accent,
                      font=("Segoe UI Semibold", 11))
         st.configure("TLabelframe", background=panel, bordercolor=border,
                      borderwidth=1, relief="solid")
