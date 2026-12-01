@@ -172,12 +172,12 @@ def main():
     ttk.Label(activity_detail,textvariable=elapsed_label,
               style="Muted.TLabel").pack(side="right")
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
-    ttk.Label(searchline,text="Search contacts, phone numbers or previews").pack(side="left")
-    ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
-    count=tk.StringVar(value="0 selected")
-    ttk.Label(searchline,textvariable=count).pack(side="right",padx=10)
-    ttk.Button(searchline,text="Show checked conversation",
-               command=lambda:jump_to_checked()).pack(side="right",padx=8)
+    ttk.Label(searchline,text="Find").pack(side="left")
+    ttk.Entry(searchline,textvariable=search).pack(
+        side="left",fill="x",expand=True,padx=(7,9))
+    count=tk.StringVar(value="No conversations")
+    ttk.Label(searchline,textvariable=count,
+              style="Muted.TLabel").pack(side="right",padx=4)
     tablewrap=ttk.Frame(browser);tablewrap.pack(fill="both",expand=True,pady=6)
     columns=("check","contacts","sms","mms","latest","preview")
     table=ttk.Treeview(tablewrap,columns=columns,show="headings",selectmode="browse")
@@ -218,11 +218,27 @@ def main():
                     str(row.get("last_utc",""))[:19],preview_text[:140])
             table.insert("","end",iid=tid,values=values)
             rowids[tid]=row
-        available=len(loaded_catalog.get("conversations",[]))
-        if acquire_mode.get()=="all":
-            count.set(f"ALL {available} available conversation(s)")
+        rows=loaded_catalog.get("conversations",[])
+        available=len(rows)
+        mode=acquire_mode.get()
+        relevant=rows if mode=="all" else [
+            row for row in rows if row["thread_id"] in selected]
+        chosen=len(relevant)
+        if not available:
+            count.set("No conversations loaded")
+            selection_summary.set("No conversations loaded")
+            acquire_button_text.set("Acquire")
         else:
-            count.set(f"{len(selected)} selected • {available} available")
+            count.set(f"{chosen} checked / {available} found" if mode!="all"
+                      else f"{available} conversations found")
+            sms_total=sum(int(row.get("sms_count",0)) for row in relevant)
+            mms_total=sum(int(row.get("mms_count",0)) for row in relevant)
+            selection_summary.set(
+                f"{chosen:,} conversations  ·  ~{sms_total:,} SMS  ·  "
+                f"~{mms_total:,} MMS/RCS-like records")
+            acquire_button_text.set(
+                f"Acquire all {chosen}" if mode=="all"
+                else f"Acquire {chosen} selected")
     search.trace_add("write",display_rows)
     def jump_to_checked():
         if not selected:
@@ -341,8 +357,8 @@ def main():
 
     # Keep selection controls ABOVE the expanding table: the previous layout
     # pushed these and the acquisition buttons outside the visible viewport.
-    actions=ttk.Frame(browser);actions.pack(fill="x",pady=(2,4),before=tablewrap)
-    instruction=tk.StringVar(value="Load ALL to view everything, or ONE contact to load only matching threads.")
+    actions=ttk.Frame(browser)
+    instruction=tk.StringVar(value="Check the conversations to include.")
     ttk.Label(actions,textvariable=instruction).pack(side="left")
     def clear_selection():
         if working or acquire_mode.get() not in ("manual","contact"):return
@@ -370,59 +386,62 @@ def main():
         selected.clear()
         authorization.set(False)
         instruction.set("Double-click individual loaded threads to select up to 50.")
-        start_button.configure(text="Acquire selected")
         clear_button.configure(state="normal")
-        visible_button.configure(state="normal")
-        manual_button.configure(state="disabled")
+        visible_button.configure(state="normal",text="Check first 50 shown")
+        instruction.set("Check only the conversations you need.")
+        if not actions.winfo_manager():
+            actions.pack(fill="x",pady=(3,4),before=tablewrap)
+        if not clear_button.winfo_manager():
+            clear_button.pack(side="right",padx=(5,0))
+            visible_button.pack(side="right",padx=5)
         display_rows()
-    manual_button=ttk.Button(actions,text="Manual selection (optional)",
-                             command=switch_to_manual,state="disabled")
-    manual_button.pack(side="left",padx=8)
-    clear_button=ttk.Button(actions,text="Clear selection",command=clear_selection,state="disabled")
-    clear_button.pack(side="right")
-    visible_button=ttk.Button(actions,text="Select first 50 visible",
-                              command=select_visible,state="disabled")
-    visible_button.pack(side="right",padx=8)
+    clear_button=ttk.Button(actions,text="Clear checked",command=clear_selection)
+    visible_button=ttk.Button(actions,text="Check all matching",command=select_visible)
     def set_acquisition_mode(mode,contact_name=None):
         acquire_mode.set(mode)
         selected.clear()
         authorization.set(False)
-        clear_button.configure(state="disabled")
-        visible_button.configure(state="disabled")
-        manual_button.configure(state="normal" if mode=="all" else "disabled")
         if mode=="all":
-            visible_button.configure(text="Select first 50 visible")
-            start_button.configure(text="Acquire ALL conversations")
-            source_label.set("Loaded: ALL available conversations in the selected date range.")
-            instruction.set("All accessible conversations in this date range will be acquired.")
-        elif mode=="contact":
-            start_button.configure(text="Acquire selected contact threads")
-            source_label.set("Loaded only conversations for: "+str(contact_name))
-            instruction.set("Click a checkbox to exclude a thread. Only checked threads will be acquired.")
-            clear_button.configure(state="normal")
-            visible_button.configure(state="normal",text="Select all contact threads")
+            actions.pack_forget()
+            visible_button.pack_forget()
+            clear_button.pack_forget()
+            source_label.set("All available conversations on this phone")
         else:
-            start_button.configure(text="Acquire selected")
+            source_label.set(
+                "Conversations with "+str(contact_name) if mode=="contact"
+                else "Choose individual conversations")
+            instruction.set("Uncheck any conversation you don't want to acquire.")
+            visible_button.configure(text="Check all matching" if mode=="contact"
+                                      else "Check first 50 shown")
+            clear_button.configure(state="normal")
+            visible_button.configure(state="normal")
+            if not actions.winfo_manager():
+                actions.pack(fill="x",pady=(3,4),before=tablewrap)
+            if not clear_button.winfo_manager():
+                clear_button.pack(side="right",padx=(5,0))
+                visible_button.pack(side="right",padx=5)
         display_rows()
-    acquisition_controls=ttk.LabelFrame(
-        acquire_tab,text="ACQUISITION ACTIONS  /  CONFIRM & START",padding=10)
-    # Fixed-height controls must be allocated first, ahead of the expandable
-    # conversation table, or an 800px-tall Windows display hides Acquire.
-    acquisition_controls.pack(fill="x",padx=6,pady=(0,7),before=browser)
+    # Sticky, minimal action bar. Packing it at the bottom ahead of the
+    # expandable list keeps the actual Acquire action visible at any height.
+    ttk.Separator(acquisition_controls).pack(fill="x",pady=(0,6))
+    footer_heading=ttk.Label(acquisition_controls,textvariable=selection_summary,
+                             style="Brand.TLabel")
+    footer_heading.pack(anchor="w",pady=(0,5))
     destination_row=ttk.Frame(acquisition_controls)
     destination_row.pack(fill="x",pady=(0,5))
-    ttk.Label(destination_row,text="Case export folder").pack(side="left")
+    ttk.Label(destination_row,text="Save evidence to").pack(side="left")
     ttk.Entry(destination_row,textvariable=directory,state="readonly").pack(
         side="left",fill="x",expand=True,padx=8)
-    ttk.Button(destination_row,text="Browse…",command=lambda:choose_case_folder()).pack(side="right")
+    ttk.Button(destination_row,text="Browse…",command=lambda:choose_case_folder()).pack(
+        side="right")
     buttons=ttk.Frame(acquisition_controls);buttons.pack(fill="x")
-    ttk.Checkbutton(buttons,text="I confirm authorization for this acquisition scope",
+    ttk.Checkbutton(buttons,text="I confirm authorization for this acquisition",
                     variable=authorization).pack(side="left")
-    start_button=ttk.Button(buttons,text="Acquire all conversations",command=lambda:acquire())
+    start_button=ttk.Button(buttons,textvariable=acquire_button_text,
+                            style="Accent.TButton",command=lambda:acquire())
     start_button.pack(side="right",padx=3)
     cancel_button=ttk.Button(buttons,text="Cancel acquisition",
                              command=lambda:cancel(),state="disabled")
-    cancel_button.pack(side="right",padx=3)
     acquisition=ttk.LabelFrame(review_tab,text="VERIFIED EVIDENCE / REPORTS & MEDIA",
                                 padding=12)
     acquisition.pack(fill="both",expand=True,padx=6,pady=5)
@@ -530,6 +549,8 @@ def main():
 
     def start_progress(phase):
         nonlocal progress_active,progress_started_at
+        if not activity.winfo_manager():
+            activity.pack(fill="x",pady=(0,7),before=footer_heading)
         progress_active=True
         progress_started_at=time.monotonic()
         progress_phase.set(phase)
@@ -547,9 +568,10 @@ def main():
         nonlocal progress_active
         progress_active=False
         progressbar.stop()
-        progressbar.configure(mode="determinate",value=100 if success else 0)
+        activity.pack_forget()
         progress_phase.set(phase)
         cancel_button.configure(state="disabled")
+        cancel_button.pack_forget()
 
     def update_elapsed():
         if progress_active and progress_started_at is not None:
@@ -647,10 +669,10 @@ def main():
         authorization.set(False)
         search.set("")
         display_rows()
-        manual_button.configure(state="disabled")
-        clear_button.configure(state="disabled")
-        visible_button.configure(state="disabled")
-        source_label.set("CONTACT path: fetching phonebook ONLY (no messages loaded).")
+        actions.pack_forget()
+        clear_button.pack_forget()
+        visible_button.pack_forget()
+        source_label.set("Looking up phone contacts (no message catalog loaded yet)")
         status.set("Loading the phone's contacts only. No message conversations requested.")
         def work():
             usb_bridge.call(value,"ping")
@@ -960,6 +982,7 @@ def main():
                 load_contact_button.configure(state="normal")
                 start_button.configure(state="normal")
                 cancel_button.configure(state="disabled")
+                cancel_button.pack_forget()
                 if progress_active:
                     finish_progress("Operation ended without a verified result",False)
                     progress_detail.set("Check the status/error log before retrying.")
@@ -1063,6 +1086,8 @@ def main():
             elif kind=="job":
                 current_job=value
                 cancel_button.configure(state="normal")
+                if not cancel_button.winfo_manager():
+                    cancel_button.pack(side="right",padx=4,before=start_button)
                 progress_stage("Phone accepted acquisition job — exporting messages")
             elif kind=="progress":
                 phase,sms_count,mms_count,parts=value
