@@ -95,9 +95,9 @@ class CasePackageTests(unittest.TestCase):
                 self.assertNotIn("Raw timestamp:",report)
                 self.assertIn("workstation local",report)
                 self.assertIn("Source entry",report)
-            self.assertIn("1700000000",str((package/"Evidence"/"Original_Acquisition.zip").stat().st_size) if False else
-                __import__("zipfile").ZipFile(package/"Evidence"/"Original_Acquisition.zip").read(
-                    "mms/0/message.json").decode("utf-8"))
+            with ZipFile(package/"Evidence"/"Original_Acquisition.zip") as source_zip:
+                self.assertIn('"date": "1700000002"',
+                              source_zip.read("mms/0/message.json").decode("utf-8"))
 
     def test_verify_package_detects_media_modification_or_unlisted_file(self):
         with tempfile.TemporaryDirectory() as name:
