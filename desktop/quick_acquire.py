@@ -17,6 +17,7 @@ from conversation_ui import (labels_from_manifest,summarize_threads,preview,mome
 from viewer import verify
 from pdf_report import export_pdf
 from case_package import export_case_package
+from media_export import export_media_files
 from rcs_import import import_rcs
 import restricted_rcs
 from acquisition_modes import acquisition_plan
@@ -335,6 +336,12 @@ def main():
         display_rows()
     acquisition=ttk.LabelFrame(window,text="4  ·  Acquire, verify, and export",padding=8)
     acquisition.pack(fill="both",expand=True,padx=16,pady=5)
+    destination_row=ttk.Frame(acquisition)
+    destination_row.pack(fill="x",pady=(0,5))
+    ttk.Label(destination_row,text="Case export folder").pack(side="left")
+    ttk.Entry(destination_row,textvariable=directory,state="readonly").pack(
+        side="left",fill="x",expand=True,padx=8)
+    ttk.Button(destination_row,text="Browse…",command=lambda:choose_case_folder()).pack(side="right")
     buttons=ttk.Frame(acquisition);buttons.pack(fill="x")
     ttk.Checkbutton(buttons,text="I confirm authorization for this acquisition scope",
                     variable=authorization).pack(side="left")
@@ -348,6 +355,9 @@ def main():
     package_button=ttk.Button(file_actions,text="Create readable case package",
                               command=lambda:create_package(),state="disabled")
     package_button.pack(side="left",padx=(0,5))
+    media_button=ttk.Button(file_actions,text="Save MMS pictures/videos…",
+                             command=lambda:choose_media_export(),state="disabled")
+    media_button.pack(side="left",padx=5)
     open_package_button=ttk.Button(file_actions,text="Open case package",
                               command=lambda:open_package(),state="disabled")
     open_package_button.pack(side="left",padx=5)
@@ -390,6 +400,17 @@ def main():
         value=serial.get()
         if not value:raise ValueError("Connect and detect an authorized Android device")
         return value
+    def choose_case_folder():
+        if working:return
+        initial=Path(directory.get()).expanduser()
+        if not initial.is_dir():initial=Path.home()
+        chosen=filedialog.askdirectory(parent=window,
+              title="Choose where the case ZIP and readable reports will be saved",
+              initialdir=str(initial),mustexist=True)
+        if chosen:
+            directory.set(chosen)
+            status.set("Case ZIP and readable reports will be saved under: "+chosen)
+
     def folder():
         path=Path(directory.get()).expanduser()
         if path==default_import_folder() and not path.is_dir():
@@ -694,6 +715,7 @@ def main():
         case_package_path=None
         open_package_button.configure(state="disabled")
         package_button.configure(state="normal" if archive.suffix.lower()==".zip" else "disabled")
+        media_button.configure(state="normal" if archive.suffix.lower()==".zip" else "disabled")
         conversations.delete(0,"end");visible_threads.clear()
         labels=labels_from_manifest(meta)
         for tid,n,_,name in summarize_threads(rows,labels):
@@ -731,6 +753,53 @@ def main():
                 progress=lambda phase:emit("stage",phase))
             emit("case_package",result)
         background(worker)
+
+    def choose_media_export():
+        """Independent image / video extraction from the previously verified ZIP."""
+        if archive is None or working or archive.suffix.lower()!=".zip":return
+        popup=tk.Toplevel(window)
+        popup.title("Save MMS pictures and videos")
+        popup.geometry("630x245")
+        popup.minsize(560,235)
+        popup.transient(window)
+        popup.grab_set()
+        ttk.Label(popup,text="Export individual, original MMS media files",
+                  font=("TkDefaultFont",11,"bold")).pack(anchor="w",padx=14,pady=(12,6))
+        ttk.Label(popup,text="No HTML search needed. Each acquired picture/video becomes "
+                  "its own file, with SHA-256 hashes in a separate index.",
+                  wraplength=595).pack(anchor="w",padx=14)
+        mode=tk.StringVar(value="images")
+        choices=ttk.Frame(popup);choices.pack(anchor="w",padx=14,pady=7)
+        ttk.Radiobutton(choices,text="Pictures only",variable=mode,value="images").pack(side="left")
+        ttk.Radiobutton(choices,text="Pictures and videos",variable=mode,value="both").pack(side="left",padx=18)
+        location=tk.StringVar(value=str(folder()))
+        pathrow=ttk.Frame(popup);pathrow.pack(fill="x",padx=14,pady=6)
+        ttk.Label(pathrow,text="Save to").pack(side="left")
+        ttk.Entry(pathrow,textvariable=location,state="readonly").pack(
+            side="left",fill="x",expand=True,padx=8)
+        def pick():
+            location_candidate=filedialog.askdirectory(parent=popup,
+                title="Choose folder for separately saved MMS pictures/videos",
+                initialdir=location.get(),mustexist=True)
+            if location_candidate:location.set(location_candidate)
+        ttk.Button(pathrow,text="Browse…",command=pick).pack(side="right")
+        def start():
+            target=Path(location.get()).expanduser()
+            if not target.is_dir():
+                messagebox.showerror("Media folder","Choose an existing destination folder",parent=popup)
+                return
+            media_mode=mode.get()
+            popup.destroy()
+            start_progress("Verifying MMS source and extracting pictures/videos")
+            def worker():
+                location_out,count=export_media_files(
+                    archive,target,mode=media_mode,expected_sha256=source_hash,
+                    progress=lambda phase:emit("stage",phase))
+                emit("media_saved",(location_out,count,media_mode))
+            background(worker)
+        footer=ttk.Frame(popup);footer.pack(fill="x",padx=14,pady=(10,10))
+        ttk.Button(footer,text="Save individual files",command=start).pack(side="right")
+        ttk.Button(footer,text="Cancel",command=popup.destroy).pack(side="right",padx=8)
 
     def open_folder():
         try:
@@ -912,6 +981,19 @@ def main():
                 messagebox.showinfo("Case package ready",
                                     "Two readable reports and the Evidence folder were saved to:\n"
                                     +str(case_package_path))
+            elif kind=="media_saved":
+                path,count,media_mode=value
+                finish_progress("Individual MMS media saved and SHA-256 verified",True)
+                progress_detail.set(f"Saved {count:,} individual files: {path}")
+                status.set(f"Saved {count:,} MMS picture/video files to: {path}")
+                if messagebox.askyesno("MMS media exported",
+                      f"Saved {count:,} original media files to:\n{path}\n\n"
+                      "Open this folder now?",parent=window):
+                    try:
+                        if os.name=="nt":os.startfile(str(path))
+                        else:subprocess.Popen(["xdg-open",str(path)])
+                    except Exception as exc:
+                        messagebox.showerror("Open exported media",str(exc))
             elif kind=="package_error":
                 finish_progress("Original ZIP verified; derived package failed",False)
                 progress_detail.set(str(value)[:220])
