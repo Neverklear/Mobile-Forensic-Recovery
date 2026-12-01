@@ -72,6 +72,7 @@ public final class AndroidAppearance {
             new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
             new int[]{disabled,enabled});
     }
+    @SuppressWarnings("deprecation")  // Android 10–17 window color APIs remain best effort.
     public static void apply(Activity activity,View root,int selected) {
         Palette color=palette(sanitize(selected));
         activity.getWindow().setStatusBarColor(color.background);
