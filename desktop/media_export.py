@@ -14,6 +14,7 @@ import uuid
 from zipfile import ZipFile
 
 from adb_bridge import sha256_file
+from export_permissions import create_export_staging_directory
 from case_package import _MIME_EXTENSION, _PAYLOAD_ENTRY
 from conversation_ui import moment, utc
 from viewer import verify
@@ -104,7 +105,7 @@ def export_media_files(source_zip, destination_folder, mode="images",
     base = ("MMS_Pictures_and_Videos_" if mode=="both" else "MMS_Pictures_") + stamp
     target = parent / (base + "_" + uuid.uuid4().hex[:8])
     partial = parent / ("." + target.name + ".partial")
-    partial.mkdir(mode=0o700)
+    create_export_staging_directory(partial)
     try:
         exported = []
         with ZipFile(original, "r") as archive:
