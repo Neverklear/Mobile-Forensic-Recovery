@@ -197,8 +197,8 @@ public final class MainActivity extends ComponentActivity {
         TextView note = new TextView(this);
         note.setText("AUTHORIZED LOCAL COLLECTION  •  ANDROID "+Build.VERSION.RELEASE+
                 " / API "+Build.VERSION.SDK_INT+
-                "\nReads only records available to authorized apps. "
-                "Not a complete device image or a guarantee of court admissibility. "
+                "\nReads only records available to authorized apps. " +
+                "Not a complete device image or a guarantee of court admissibility. " +
                 "Installation and export can alter device state.");
         note.setTag("ui_note");
         note.setPadding(0,dp(10),0,0);
