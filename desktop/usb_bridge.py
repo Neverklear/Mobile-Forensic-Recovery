@@ -172,18 +172,32 @@ def check_catalog(data):
     }
     return data["conversations"]
 def private_file(serial,filename,destination,adb=None):
+    """Read the phone's protected provider over ADB, including release APKs.
+
+    content read asks Android's ContentResolver for the file descriptor. The
+    provider checks shell UID, DUMP permission and the user's in-app USB trust.
+    Unlike run-as, it does not require android:debuggable=true or root.
+    """
     if not CATALOG.fullmatch(filename) and not CONTACTS.fullmatch(filename) and not EVIDENCE.fullmatch(filename):
         raise ValueError("Unsafe private phone filename")
+    if not isinstance(serial,str) or not SERIAL.fullmatch(serial):
+        raise ValueError("Invalid ADB serial")
+    uri=URI+"/file/"+filename
     proc=subprocess.Popen([adb or adb_executable(),"-s",serial,"exec-out",
-           "run-as",PACKAGE,"cat","files/usb-control/"+filename],
+           "content","read","--uri",uri],
            stdout=destination,stderr=subprocess.PIPE)
-    try:_,stderr=proc.communicate(timeout=3600)
+    try:
+        _,stderr=proc.communicate(timeout=3600)
     except subprocess.TimeoutExpired as error:
-        proc.kill();proc.communicate()
-        raise RuntimeError("Phone USB data transfer timed out") from error
+        proc.kill()
+        proc.communicate()
+        raise RuntimeError("Phone content-provider transfer timed out") from error
     if proc.returncode:
-        raise RuntimeError("ADB run-as unavailable (requires debug APK): "+
-                          stderr.decode("utf-8","replace")[:250])
+        raise RuntimeError(
+            "Unable to read the phone's protected USB evidence. Install the "
+            "updated Neverklear sideload APK, enable USB trust and grant SMS "
+            "access; then reconnect ADB. Device error: "+
+            stderr.decode("utf-8","replace")[:280])
 def check_contacts(data):
     if not isinstance(data,dict) or data.get("schema")!="neverklear.usb_contacts.v1":
         raise ValueError("Invalid phone contacts format")
@@ -311,7 +325,7 @@ def receive(serial,filename,digest,folder,verify,adb=None,transfer=None,
             "note":"Source permission state observed before export; Android MMS-like records may contain RCS. Individual protocol not independently attested."
         }
     with open(log,"x",encoding="utf-8") as output:
-        json.dump({"source":"USB-debug private companion","adb_serial":serial,
+        json.dump({"source":"USB shell-restricted ContentProvider","adb_serial":serial,
                    "phone_filename":filename,"source_sha256":digest,
                    "workstation_sha256":digest,"entry_hashes_verified":True,
                    "utc":datetime.now(timezone.utc).isoformat(),
