@@ -237,3 +237,43 @@ Record the separately calculated SHA-256 of `Evidence/SHA256SUMS.txt` in your
 investigator notes. Preserve the package unmodified and maintain the full,
 actual chain of custody separately; the auto-generated CSV is only a starting
 record. Full details: `LOGS/BUILD LOGS/067-readable-court-review-package.md`.
+
+## Readable message dates and independent MMS media saving
+
+For messages saved in the readable case reports, Android Unix timestamps are
+converted into **workstation-local calendar date/time (with time-zone label)
+plus UTC**. Raw provider epoch values and units remain unchanged in the
+acquisition ZIP in `Evidence/Original_Acquisition.zip`.
+
+The desktop acquisition window includes a **Case export folder** field with
+**Browse…**. Select the existing destination folder **before starting
+acquisition**. The verified source ZIP, derived case folder and optional PDF
+are saved under that location; your original phone evidence remains untouched.
+
+A separate **Save MMS pictures/videos…** button is available after loading
+a verified source ZIP (newly acquired or opened from an existing case). Choose
+**Pictures only** or **Pictures and videos**, then choose a completely
+independent output folder. Each actually acquired image/video becomes its own
+file under a new `MMS_Pictures_...` or `MMS_Pictures_and_Videos_...` folder,
+named from its message UTC timestamp plus thread and part IDs. The tool never
+recompresses the files, and does not require opening/searching HTML.
+
+The new folder includes `Media_Export_Index.csv` with source references and
+SHA-256 values, `Skipped_Media.csv` for media absent from the acquisition,
+`SHA256SUMS.txt`, and `README.txt`. The source ZIP is verified before and
+after exporting; no files or folders are overwritten. Media not acquired
+because the MMS media option was disabled cannot be recreated. The message
+time in a filename is **not** proof of when the photo was taken.
+
+Update the desktop installation with:
+
+```powershell
+git fetch origin
+git switch development/logical-export
+git pull --ff-only origin development/logical-export
+python -m pip install -r .\desktop\requirements.txt
+python -m unittest discover -s .\desktop -p "test_*.py"
+.\Launch-Neverklear.cmd
+```
+
+See `LOGS/BUILD LOGS/068-readable-dates-export-folder-and-mms-media.md`.
