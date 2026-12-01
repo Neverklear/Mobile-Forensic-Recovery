@@ -52,3 +52,19 @@ jobs:
             throw "Packaged EXE startup smoke exceeded 30 seconds"
           }
           if ($p.ExitCode -ne 0) { throw "Packaged EXE returned error code $($p.ExitCode)" }
+
+      - name: Verify clean-history public snapshot excludes private logs
+        shell: pwsh
+        run: |
+          $env:GIT_AUTHOR_NAME="Neverklear CI"
+          $env:GIT_AUTHOR_EMAIL="ci@example.invalid"
+          $env:GIT_COMMITTER_NAME="Neverklear CI"
+          $env:GIT_COMMITTER_EMAIL="ci@example.invalid"
+          $dest = Join-Path $env:RUNNER_TEMP "NeverklearPublicSource"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Create-PublicSnapshot.ps1 -Destination $dest
+          if ($LASTEXITCODE -ne 0) { throw "Clean public source export failed" }
+          if (Test-Path (Join-Path $dest "LOGS")) { throw "Private LOGS leaked into public snapshot" }
+          if (-not (Test-Path (Join-Path $dest "SECURITY.md"))) { throw "Missing public security policy" }
+          $commitCount = (& git -C $dest rev-list --count HEAD).Trim()
+          if ($commitCount -ne "1") { throw "Public snapshot must have one clean commit" }
+          Write-Host "Clean-history public snapshot verified."
