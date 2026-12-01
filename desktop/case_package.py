@@ -19,7 +19,7 @@ from zipfile import ZipFile
 from adb_bridge import sha256_file
 from conversation_ui import (
     addresses, labels_from_manifest, message_text, moment, outgoing,
-    reference, sender, summarize_threads, utc,
+    reference, sender, summarize_threads, utc, protocol,
 )
 from viewer import verify
 
@@ -122,7 +122,8 @@ def _message_card(record, labels, media_map=None):
     origin = record.get("_entry", "not recorded")
     html = ["<article class='card " + ("out" if outgoing(record) else "in") + "'>",
             "<h3>" + _esc(time_label) + " — " + _esc(direction) + "</h3>",
-            "<p><strong>From:</strong> " + _esc(who) + "</p>",
+            "<p><strong>From:</strong> " + _esc(who) +
+            " · <strong>Source:</strong> " + _esc(protocol(record)) + "</p>",
             "<div class='message'>" + _esc(body) + "</div>",
             "<p class='muted'>Raw timestamp: " + _esc(raw) + " (" + _esc(unit) +
             ") · Source entry: <code>" + _esc(origin) + "</code></p>"]
@@ -231,7 +232,10 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
             media, media_details = _media_copies(
                 archive, manifest["entry_sha256"], records, media_dir)
         labels = labels_from_manifest(manifest)
-        text_records = [r for r in records if r.get("source") == "sms"]
+        # Many modern Google Messages conversations surface text as MMS/RCS-like
+        # provider rows. A text-only report must not silently exclude them.
+        text_records = [r for r in records if r.get("source") == "sms" or
+                        (r.get("source") == "mms" and bool(message_text(r).strip()))]
         mms_records = [r for r in records if r.get("source") == "mms"]
         groups = [(tid, title) for tid, _, _, title in summarize_threads(records, labels)]
         def write_report(path, title, rows, include_media):
@@ -252,7 +256,8 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
                 output.write("</body></html>")
                 output.flush()
                 os.fsync(output.fileno())
-        write_report(staging / "Text_Messages.html", "Text Messages — SMS", text_records, False)
+        write_report(staging / "Text_Messages.html",
+                     "Text Messages — SMS and Readable MMS/RCS-like Text", text_records, False)
         write_report(staging / "MMS_and_Pictures.html",
                      "MMS, Pictures and Available RCS-like Records", mms_records, True)
         if progress:
@@ -283,7 +288,10 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
         (evidence / "READ_ME_FIRST.txt").write_text(
             "NEVERKLEAR — EVIDENCE REVIEW PACKAGE\n\n"
             "The two HTML files in the parent folder are DERIVED reading copies, "
-            "not the original source. Open them locally in a browser and use Print "
+            "not the original source. Text_Messages.html includes SMS plus "
+            "any readable text from MMS/RCS-like provider records; those records "
+            "also appear in MMS_and_Pictures.html to retain multimedia context. "
+            "Open them locally in a browser and use Print "
             "to save a printable PDF if needed.\n\n"
             "Original_Acquisition.zip is the byte-for-byte verified source copy. "
             "Source_Manifest.json repeats original source metadata, including "
