@@ -11,7 +11,9 @@ try {
     if (@(& $git status --porcelain).Count -ne 0) {
         throw "Working tree must be clean before public export."
     }
-    $sourceBranch = (& $git branch --show-current).Trim()
+    # Detached CI merge refs print no branch name; do not call Trim on null.
+    $sourceBranch = [string](& $git branch --show-current)
+    $sourceBranch = $sourceBranch.Trim()
     $detachedCI = ($env:GITHUB_ACTIONS -eq "true" -and [string]::IsNullOrWhiteSpace($sourceBranch))
     if ($sourceBranch -notin @("main","development/logical-export") -and -not $detachedCI) {
         throw "Use main or development/logical-export (detached HEAD permitted only in CI)."
