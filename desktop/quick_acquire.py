@@ -16,6 +16,7 @@ from adb_bridge import default_import_folder
 from conversation_ui import (labels_from_manifest,summarize_threads,preview,moment)
 from viewer import verify
 from pdf_report import export_pdf
+from case_package import export_case_package
 from rcs_import import import_rcs
 import restricted_rcs
 from acquisition_modes import acquisition_plan
@@ -50,6 +51,7 @@ def main():
     selected=set()
     acquire_mode=tk.StringVar(value="all")
     archive=None
+    case_package_path=None
     source_hash=None
     manifest={}
     acquired=[]
@@ -341,12 +343,23 @@ def main():
     cancel_button=ttk.Button(buttons,text="Cancel acquisition",
                              command=lambda:cancel(),state="disabled")
     cancel_button.pack(side="right",padx=3)
-    pdf_button=ttk.Button(buttons,text="Export verified conversations to PDF",
-                   command=lambda:save_pdf(),state="disabled")
-    pdf_button.pack(side="right",padx=9)
-    ttk.Button(buttons,text="Open prior verified ZIP",command=lambda:open_prior()).pack(side="right",padx=7)
-    ttk.Button(buttons,text="Import authorized RCS JSON",command=lambda:open_rcs()).pack(side="right",padx=7)
-    ttk.Button(buttons,text="Open case folder",command=lambda:open_folder()).pack(side="right",padx=7)
+    file_actions=ttk.Frame(acquisition)
+    file_actions.pack(fill="x",pady=(6,1))
+    package_button=ttk.Button(file_actions,text="Create readable case package",
+                              command=lambda:create_package(),state="disabled")
+    package_button.pack(side="left",padx=(0,5))
+    open_package_button=ttk.Button(file_actions,text="Open case package",
+                              command=lambda:open_package(),state="disabled")
+    open_package_button.pack(side="left",padx=5)
+    pdf_button=ttk.Button(file_actions,text="Optional full PDF report",
+                          command=lambda:save_pdf(),state="disabled")
+    pdf_button.pack(side="left",padx=5)
+    ttk.Button(file_actions,text="Open prior verified ZIP",
+               command=lambda:open_prior()).pack(side="right",padx=5)
+    ttk.Button(file_actions,text="Import authorized RCS JSON",
+               command=lambda:open_rcs()).pack(side="right",padx=5)
+    ttk.Button(file_actions,text="Open case folder",
+               command=lambda:open_folder()).pack(side="right",padx=5)
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -645,7 +658,18 @@ def main():
                 out=usb_bridge.receive(value,result["filename"],result["sha256"],
                                        destination_folder,verify,
                                        permission_context=permission_state)
+                emit("stage","Building two readable reports and court evidence package")
+                try:
+                    package=export_case_package(out[0],destination_folder,out[3],
+                        progress=lambda phase:emit("stage",phase))
+                except Exception as packaging_error:
+                    # The original ZIP is already independently verified and
+                    # stays intact even when derived packaging fails.
+                    emit("acquired",out)
+                    emit("package_error",str(packaging_error))
+                    return
                 emit("acquired",out)
+                emit("case_package",package)
                 return
             raise TimeoutError("Phone acquisition exceeded one hour; inspect phone and use Cancel if needed.")
         background(work)
@@ -665,8 +689,11 @@ def main():
             except Exception as exc:emit("error",exc)
         threading.Thread(target=worker,daemon=True).start()
     def present(path,meta,rows,digest):
-        nonlocal archive,source_hash,manifest,acquired
+        nonlocal archive,source_hash,manifest,acquired,case_package_path
         archive=Path(path);source_hash=digest;manifest=meta;acquired=rows
+        case_package_path=None
+        open_package_button.configure(state="disabled")
+        package_button.configure(state="normal" if archive.suffix.lower()==".zip" else "disabled")
         conversations.delete(0,"end");visible_threads.clear()
         labels=labels_from_manifest(meta)
         for tid,n,_,name in summarize_threads(rows,labels):
@@ -685,6 +712,26 @@ def main():
             status.set(f"Verified {len(rows)} accessible Android message-provider records. "
                        f"Evidence ZIP: {path}. SHA-256: {digest}. "
                        "MMS/RCS classification and source completeness must be verified independently.")
+    def open_package():
+        if case_package_path is None or not case_package_path.is_dir():return
+        try:
+            if os.name=="nt":os.startfile(str(case_package_path))
+            else:subprocess.Popen(["xdg-open",str(case_package_path)])
+        except Exception as exc:
+            messagebox.showerror("Open package",str(exc))
+
+    def create_package():
+        if archive is None or working or archive.suffix.lower()!=".zip":return
+        try:destination_folder=folder()
+        except Exception as exc:
+            messagebox.showerror("Case destination",str(exc));return
+        start_progress("Verifying source and preparing readable case package")
+        def worker():
+            result=export_case_package(archive,destination_folder,source_hash,
+                progress=lambda phase:emit("stage",phase))
+            emit("case_package",result)
+        background(worker)
+
     def open_folder():
         try:
             path=folder()
@@ -727,7 +774,7 @@ def main():
         background(worker)
     def poll():
         nonlocal loaded_catalog,working,current_job,loaded_scope,loaded_serial,loaded_case
-        nonlocal loaded_contact_id,loaded_contact_name
+        nonlocal loaded_contact_id,loaded_contact_name,case_package_path
         while True:
             try:kind,value=events.get_nowait()
             except queue.Empty:break
@@ -852,8 +899,25 @@ def main():
             elif kind=="acquired":
                 present(*value)
                 if progress_active:
-                    finish_progress("Acquisition complete — evidence SHA-256 verified",True)
-                    progress_detail.set(f"Evidence verified and ready for PDF export. ZIP: {archive.name}")
+                    finish_progress("Original evidence SHA-256 verified",True)
+                    progress_detail.set(f"Verified original ZIP: {archive.name}")
+            elif kind=="case_package":
+                case_package_path=Path(value)
+                open_package_button.configure(state="normal")
+                finish_progress("Case package created — readable reports and evidence verified",True)
+                progress_detail.set(f"Package ready: {case_package_path.name}")
+                status.set("Readable files: Text_Messages.html and MMS_and_Pictures.html. "
+                           "Evidence folder contains original ZIP, media, hashes, metadata and custody log. "
+                           "Folder: "+str(case_package_path))
+                messagebox.showinfo("Case package ready",
+                                    "Two readable reports and the Evidence folder were saved to:\n"
+                                    +str(case_package_path))
+            elif kind=="package_error":
+                finish_progress("Original ZIP verified; derived package failed",False)
+                progress_detail.set(str(value)[:220])
+                status.set("Original ZIP is verified and retained. Case package failed: "+str(value))
+                messagebox.showerror("Case package failed",
+                                     "Original evidence ZIP remains intact. "+str(value))
             elif kind=="pdf":
                 path,digest=value
                 if progress_active:
