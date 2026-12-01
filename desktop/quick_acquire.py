@@ -338,7 +338,9 @@ def main():
                     variable=authorization).pack(side="left")
     start_button=ttk.Button(buttons,text="Acquire all conversations",command=lambda:acquire())
     start_button.pack(side="right",padx=3)
-    ttk.Button(buttons,text="Cancel acquisition",command=lambda:cancel()).pack(side="right",padx=3)
+    cancel_button=ttk.Button(buttons,text="Cancel acquisition",
+                             command=lambda:cancel(),state="disabled")
+    cancel_button.pack(side="right",padx=3)
     pdf_button=ttk.Button(buttons,text="Export verified conversations to PDF",
                    command=lambda:save_pdf(),state="disabled")
     pdf_button.pack(side="right",padx=9)
@@ -383,6 +385,36 @@ def main():
         return path
     def emit(kind,value):
         events.put((kind,value))
+
+    def start_progress(phase):
+        nonlocal progress_active,progress_started_at
+        progress_active=True
+        progress_started_at=time.monotonic()
+        progress_phase.set(phase)
+        progress_detail.set("Waiting for the phone to respond; no completion estimate is available.")
+        elapsed_label.set("Elapsed 00:00")
+        progressbar.configure(mode="indeterminate",value=0)
+        progressbar.start(65)
+
+    def progress_stage(phase,detail=None):
+        progress_phase.set(phase)
+        if detail is not None:
+            progress_detail.set(detail)
+
+    def finish_progress(phase,success=False):
+        nonlocal progress_active
+        progress_active=False
+        progressbar.stop()
+        progressbar.configure(mode="determinate",value=100 if success else 0)
+        progress_phase.set(phase)
+        cancel_button.configure(state="disabled")
+
+    def update_elapsed():
+        if progress_active and progress_started_at is not None:
+            elapsed=int(time.monotonic()-progress_started_at)
+            elapsed_label.set(f"Elapsed {elapsed//60:02d}:{elapsed%60:02d}")
+        window.after(1000,update_elapsed)
+
     def background(task):
         nonlocal working
         if working:return
@@ -543,6 +575,7 @@ def main():
                             state,value,opts["case"],contact_id,contact_name))
         background(work)
     def acquire():
+        if working:return
         try:
             if not authorization.get():
                 raise ValueError("Confirm authorization for the selected conversations")
@@ -570,6 +603,14 @@ def main():
                     contact_id=loaded_contact_id if choice=="contact" else None,
                     **chosen_range)
             destination_folder=folder()
+            included={row["thread_id"] for row in loaded_catalog.get("conversations",[])}
+            if choice!="all":included=set(plan["threads"])
+            totals={
+                "sms":sum(int(row.get("sms_count",0)) for row in
+                          loaded_catalog["conversations"] if row["thread_id"] in included),
+                "mms":sum(int(row.get("mms_count",0)) for row in
+                          loaded_catalog["conversations"] if row["thread_id"] in included),
+            }
         except Exception as exc:
             messagebox.showerror("Cannot acquire",str(exc));return
         if choice=="all" and not messagebox.askyesno(
@@ -579,10 +620,14 @@ def main():
                 "attachments. The phone will re-read the provider at acquisition time.",
                 default="no",parent=window):
             return
+        progress_totals.update(totals)
+        start_progress("Starting USB acquisition — preparing phone request")
         status.set("Requesting "+("all available" if choice=="all" else "selected")+
                    " message-provider records from the authorized phone...")
         def work():
+            emit("stage","Checking phone permissions and RCS access")
             permission_state=restricted_rcs.probe(value)
+            emit("stage","Phone is preparing the selected message export")
             job=usb_bridge.acquire(value,config)
             emit("job",job)
             deadline=time.monotonic()+3600
@@ -595,6 +640,7 @@ def main():
                     time.sleep(1.5)
                     continue
                 if state=="error":raise RuntimeError("Phone export failed: "+str(result.get("message","unknown error")))
+                emit("stage","Transferring and verifying the evidence ZIP over USB")
                 emit("status","Reading SHA-256-verified private ZIP from phone directly over USB...")
                 out=usb_bridge.receive(value,result["filename"],result["sha256"],
                                        destination_folder,verify,
@@ -604,6 +650,12 @@ def main():
             raise TimeoutError("Phone acquisition exceeded one hour; inspect phone and use Cancel if needed.")
         background(work)
     def cancel():
+        if not working or not current_job:
+            messagebox.showinfo("No active phone job",
+                                "The phone has not accepted an acquisition job to cancel.")
+            return
+        cancel_button.configure(state="disabled")
+        progress_stage("Cancellation requested — waiting for phone to stop")
         try:device_serial=serial_required()
         except Exception as exc:messagebox.showerror("Phone needed",str(exc));return
         def worker():
@@ -661,12 +713,13 @@ def main():
             emit("acquired",(Path(path),meta,rows,digest))
         background(worker)
     def save_pdf():
-        if archive is None:return
+        if archive is None or working:return
         try:
             destination=folder()/("Neverklear-"+case.get()+"-"+
                     datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")+
                     "-"+uuid.uuid4().hex[:6]+".pdf")
         except Exception as ex:messagebox.showerror("PDF destination",str(ex));return
+        start_progress("Generating PDF from verified evidence")
         status.set("Generating readable PDF, with original ZIP SHA-256 verification...")
         def worker():
             digest=export_pdf(destination,manifest,acquired,source_hash,archive)
@@ -682,6 +735,12 @@ def main():
                 working=False;load_button.configure(state="normal")
                 load_contact_button.configure(state="normal")
                 start_button.configure(state="normal")
+                cancel_button.configure(state="disabled")
+                if progress_active:
+                    finish_progress("Operation ended without a verified result",False)
+                    progress_detail.set("Check the status/error log before retrying.")
+            elif kind=="stage":
+                progress_stage(value)
             elif kind=="phone_contacts":
                 rows,origin=value
                 if origin!=serial.get():
@@ -777,21 +836,40 @@ def main():
                             f"{len(loaded_catalog['conversations'])} unique conversations loaded.")
                            +warning+f" Restricted-message access {rcs_access}. "
                            "SMS/MMS and accessible RCS-like rows may appear; individual transport and completeness unverified.")
-            elif kind=="job":current_job=value
+            elif kind=="job":
+                current_job=value
+                cancel_button.configure(state="normal")
+                progress_stage("Phone accepted acquisition job — exporting messages")
             elif kind=="progress":
                 phase,sms_count,mms_count,parts=value
+                progress_stage("Exporting on phone: "+str(phase))
+                progress_detail.set(
+                    f"SMS {int(sms_count):,} / ~{progress_totals['sms']:,} catalog rows • "
+                    f"MMS {int(mms_count):,} / ~{progress_totals['mms']:,} catalog rows • "
+                    f"media parts {int(parts):,} (estimates, not a percentage)")
                 status.set(f"{phase}  |  SMS {sms_count} · MMS {mms_count} · Parts {parts} (working on phone)")
             elif kind=="status":status.set(value)
-            elif kind=="acquired":present(*value)
+            elif kind=="acquired":
+                present(*value)
+                if progress_active:
+                    finish_progress("Acquisition complete — evidence SHA-256 verified",True)
+                    progress_detail.set(f"Evidence verified and ready for PDF export. ZIP: {archive.name}")
             elif kind=="pdf":
                 path,digest=value
+                if progress_active:
+                    finish_progress("PDF export complete",True)
+                    progress_detail.set(f"PDF saved and SHA-256 calculated: {path.name}")
                 status.set("Derived PDF saved locally: "+str(path)+"  |  SHA-256 "+digest)
                 messagebox.showinfo("PDF exported","Saved PDF:\n"+str(path))
             elif kind=="error":
+                if progress_active:
+                    finish_progress("Operation failed — no verified result produced",False)
+                    progress_detail.set(str(value)[:240])
                 status.set("Operation failed: "+str(value))
                 messagebox.showerror("Mobile Forensics",str(value))
         window.after(130,poll)
     window.after(130,poll)
+    window.after(1000,update_elapsed)
     window.after(250,detect)
     window.mainloop()
 
