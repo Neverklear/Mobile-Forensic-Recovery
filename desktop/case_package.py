@@ -112,10 +112,24 @@ def _page_start(title, manifest, source_sha, summary):
     )
 
 
+def human_message_time(record):
+    """Readable workstation-local and UTC time. Epoch stays in original evidence."""
+    milliseconds = moment(record)
+    if milliseconds < 0:
+        return "Time unavailable (raw source timestamp retained in Evidence ZIP)"
+    try:
+        instant = datetime.fromtimestamp(milliseconds / 1000, tz=timezone.utc)
+        local = instant.astimezone()
+        local_name = local.tzname() or local.strftime("%z") or "local"
+        return (local.strftime("%B %d, %Y at %I:%M:%S %p") + " " +
+                local_name + " (workstation local) | " +
+                instant.strftime("%B %d, %Y at %I:%M:%S %p UTC"))
+    except (OverflowError, OSError, ValueError):
+        return "Time unavailable (raw source timestamp retained in Evidence ZIP)"
+
+
 def _message_card(record, labels, media_map=None):
-    time_label = utc(record)
-    raw = str(record.get("date", "Unknown"))
-    unit = str(record.get("timestamp_unit", "Unknown"))
+    time_label = human_message_time(record)
     direction = "Sent from device" if outgoing(record) else "Received / unknown direction"
     who = sender(record, labels)
     body = message_text(record) or "(No readable text supplied by this source record)"
@@ -125,8 +139,9 @@ def _message_card(record, labels, media_map=None):
             "<p><strong>From:</strong> " + _esc(who) +
             " · <strong>Source:</strong> " + _esc(protocol(record)) + "</p>",
             "<div class='message'>" + _esc(body) + "</div>",
-            "<p class='muted'>Raw timestamp: " + _esc(raw) + " (" + _esc(unit) +
-            ") · Source entry: <code>" + _esc(origin) + "</code></p>"]
+            "<p class='muted'>Source entry: <code>" + _esc(origin) +
+            "</code>. Raw provider timestamp and units are retained in "
+            "Evidence/Original_Acquisition.zip.</p>"]
     if media_map is not None:
         for part in record.get("_parts", []):
             if not isinstance(part, dict):
@@ -283,7 +298,7 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
                 by_thread.setdefault(str(record.get("thread_id", "?")), []).append(record)
             with open(path, "x", encoding="utf-8", newline="\n") as output:
                 output.write(_page_start(title, manifest, digest,
-                    f"{len(rows):,} records · Times shown in UTC · Printable from a browser"))
+                    f"{len(rows):,} records · Times shown in workstation local time and UTC · Printable from a browser"))
                 if not rows:
                     output.write("<p>No readable records of this source type were acquired.</p>")
                 for tid, heading in groups:
@@ -327,7 +342,9 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
         (evidence / "READ_ME_FIRST.txt").write_text(
             "NEVERKLEAR — EVIDENCE REVIEW PACKAGE\n\n"
             "The two HTML files in the parent folder are DERIVED reading copies, "
-            "not the original source. Text_Messages.html includes SMS plus "
+            "not the original source. Dates are displayed in readable local "
+            "and UTC time; source epoch timestamps remain in the original ZIP. "
+            "Text_Messages.html includes SMS plus "
             "any readable text from MMS/RCS-like provider records; those records "
             "also appear in MMS_and_Pictures.html to retain multimedia context. "
             "Open them locally in a browser and use Print "
