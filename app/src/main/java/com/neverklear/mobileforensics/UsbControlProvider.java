@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.ParcelFileDescriptor;
 import android.provider.Telephony;
 import android.content.Context;
 import org.json.JSONArray;
@@ -20,11 +21,11 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Development-only ADB-to-companion bridge; strictly limited to Android shell UID.
+/** Sideload APK USB bridge; only the authorized Android shell UID may call it.
  *
- * The provider is NOT a general IPC API for third-party apps. Its exported surface
- * additionally requires android.permission.DUMP. The operator must have previously
- * granted SMS access and explicitly enabled the desktop-USB trust switch on-device.
+ * Exported surface is additionally protected by android.permission.DUMP. The
+ * operator must grant SMS permission and enable the USB trust switch on-device.
+ * No app-private file is exposed to arbitrary third-party applications.
  */
 public final class UsbControlProvider extends ContentProvider {
     private static final int MAX_CATALOG_RECORDS=300000;
@@ -58,6 +59,44 @@ public final class UsbControlProvider extends ContentProvider {
             throw new IOException("Cannot create private USB acquisition directory");
         return directory;
     }
+    /** Filename allowlist used for shell-restricted file reads. */
+    static boolean isTransferFilename(String filename) {
+        if(filename==null)return false;
+        return filename.matches("catalog-[A-Za-z0-9_.-]{1,128}\\.json") ||
+               filename.matches("contacts-[A-Za-z0-9_.-]{1,128}\\.json") ||
+               filename.matches("evidence-[a-f0-9-]{36}\\.zip");
+    }
+
+    /** Streams original bytes through Android's content read command.
+     * This works in non-debuggable, sideload-signed APKs: no adb run-as,
+     * public/external storage, or broad file-provider permissions required.
+     */
+    @Override public ParcelFileDescriptor openFile(Uri uri,String mode)
+            throws FileNotFoundException {
+        authorized(); // Shell UID, READ_SMS and on-phone trust enforcement.
+        if(!"r".equals(mode))
+            throw new SecurityException("Forensic USB files are read-only");
+        if(uri==null ||
+                !"com.neverklear.mobileforensics.usb".equals(uri.getAuthority()))
+            throw new FileNotFoundException("Unknown evidence authority");
+        List<String> parts=uri.getPathSegments();
+        if(parts.size()!=2 || !"file".equals(parts.get(0)) ||
+                !isTransferFilename(parts.get(1)))
+            throw new FileNotFoundException("Invalid forensic file request");
+        try {
+            File directory=workspace().getCanonicalFile();
+            File requested=new File(directory,parts.get(1)).getCanonicalFile();
+            if(!directory.equals(requested.getParentFile()) || !requested.isFile())
+                throw new FileNotFoundException("Verified USB export not found");
+            return ParcelFileDescriptor.open(requested,ParcelFileDescriptor.MODE_READ_ONLY);
+        }catch(IOException error) {
+            FileNotFoundException problem=new FileNotFoundException(
+                "Forensic transfer file is unavailable");
+            problem.initCause(error);
+            throw problem;
+        }
+    }
+
     private static String hex(byte[] bytes) {
         StringBuilder out=new StringBuilder();
         for(byte b:bytes)out.append(String.format(Locale.ROOT,"%02x",b&255));
@@ -626,7 +665,7 @@ public final class UsbControlProvider extends ContentProvider {
             JSONObject options="ping".equals(method)?new JSONObject():request(arg);
             switch(method){
                 case "ping":
-                    result=new JSONObject().put("state","ready").put("bridge","usb-alpha-1");
+                    result=new JSONObject().put("state","ready").put("bridge","usb-sideload-2");
                     break;
                 case "contacts":result=contacts();break;
                 case "catalog":result=catalog(options);break;
