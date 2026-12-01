@@ -99,6 +99,28 @@ public final class MainActivity extends ComponentActivity {
                     handleDocumentResult(result.getResultCode(),result.getData()));
     private ProgressBar progress;
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+    private LinearLayout visualCard(LinearLayout parent, String heading) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setTag("ui_card");
+        card.setPadding(dp(16),dp(16),dp(16),dp(16));
+        LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        bounds.bottomMargin=dp(14);
+        parent.addView(card,bounds);
+        if(heading!=null) {
+            TextView label=new TextView(this);
+            label.setText(heading);
+            label.setTag("ui_section");
+            label.setTypeface(null,android.graphics.Typeface.BOLD);
+            label.setPadding(0,0,0,dp(10));
+            card.addView(label);
+        }
+        return card;
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(state != null) {
@@ -122,26 +144,77 @@ public final class MainActivity extends ComponentActivity {
         setContentView(scroll);
         int oldStages=Exporter.pruneStaleStages(getApplicationContext());
         if (oldStages>0) android.util.Log.i("NeverklearForensics","Removed "+oldStages+" stale app-owned temporary ZIPs");
+        LinearLayout hero=visualCard(root,null);
+        hero.setTag("ui_hero");
+        LinearLayout heroRow=new LinearLayout(this);
+        heroRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        hero.addView(heroRow);
+        ImageView icon=new ImageView(this);
+        icon.setImageResource(R.drawable.neverklear_icon);
+        LinearLayout.LayoutParams iconSize=new LinearLayout.LayoutParams(dp(64),dp(64));
+        iconSize.rightMargin=dp(12);
+        heroRow.addView(icon,iconSize);
+        LinearLayout heroNames=new LinearLayout(this);
+        heroNames.setOrientation(LinearLayout.VERTICAL);
+        heroRow.addView(heroNames,new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,1f));
         TextView brand = new TextView(this);
         brand.setText("NEVERKLEAR TECHNOLOGIES");
-        brand.setTextColor(Color.rgb(0,110,115)); brand.setTextSize(13); root.addView(brand);
+        brand.setTag("ui_brand");
+        brand.setTypeface(null,android.graphics.Typeface.BOLD);
+        heroNames.addView(brand);
         TextView title = new TextView(this);
-        title.setText("Mobile Forensic Recovery"); title.setTextSize(28); root.addView(title);
+        title.setText("Mobile Forensic Recovery");
+        title.setTag("ui_title");
+        title.setTypeface(null,android.graphics.Typeface.BOLD);
+        heroNames.addView(title);
+        Button themeButton=new Button(this);
+        themeButton.setText("Appearance: "+AndroidAppearance.NAMES[AndroidAppearance.load(this)]+"  ▾");
+        hero.addView(themeButton);
         TextView note = new TextView(this);
-        note.setText("LOCAL LOGICAL EXPORT • ALPHA\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+
-                "\nThis tool reads only messages Android makes available to authorized apps. It cannot establish completeness, recover deleted data or guarantee court admissibility. Installation and export change device state. Use a test device first.");
-        note.setTextSize(16); root.addView(note);
+        note.setText("AUTHORIZED LOCAL COLLECTION  •  ANDROID "+Build.VERSION.RELEASE+
+                " / API "+Build.VERSION.SDK_INT+
+                "\nReads only records available to authorized apps. "
+                "Not a complete device image or a guarantee of court admissibility. "
+                "Installation and export can alter device state.");
+        note.setTag("ui_note");
+        note.setPadding(0,dp(10),0,0);
+        hero.addView(note);
+        LinearLayout identityCard=visualCard(root,"01   /   CASE & AUTHORIZATION");
+        LinearLayout scopeCard=visualCard(root,"02   /   MESSAGE SOURCES & DATE RANGE");
+        LinearLayout conversationsCard=visualCard(root,"03   /   CONVERSATION SCOPE");
+        LinearLayout exportCard=visualCard(root,"04   /   ACQUIRE & VERIFY");
+        themeButton.setOnClickListener(v->{
+            if(running || pending || catalogPending || catalogRunning ||
+                    requestPending || requestLoading || scanningConversations) {
+                if(status!=null)status.setText(
+                    "Finish or cancel the active task before changing appearance.");
+                return;
+            }
+            int active=AndroidAppearance.load(this);
+            new AlertDialog.Builder(this).setTitle("Appearance")
+                .setSingleChoiceItems(AndroidAppearance.NAMES,active,(dialog,choice)->{
+                    AndroidAppearance.save(this,choice);
+                    AndroidAppearance.apply(this,root,choice);
+                    themeButton.setText("Appearance: "+
+                        AndroidAppearance.NAMES[choice]+"  ▾");
+                    dateWindow.invalidate();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Cancel",null).show();
+        });
         TextView caseLabel = new TextView(this);
         caseLabel.setText("Case / ticket reference (2–64 letters, numbers, dots, dashes or underscores; no customer names)");
-        root.addView(caseLabel);
+        identityCard.addView(caseLabel);
         caseReference = new EditText(this);
         caseReference.setSingleLine(true);
         caseReference.setHint("Case ID, e.g. T-2421");
         caseReference.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
-        root.addView(caseReference);
+        identityCard.addView(caseReference);
         consent = new CheckBox(this);
         consent.setText("I am the device owner or authorized custodian and consent to this specific local export.");
-        root.addView(consent);
+        identityCard.addView(consent);
         desktopTrust=new CheckBox(this);
         desktopTrust.setText("Allow trusted USB desktop acquisition on this device until disabled (requires Android message permission).");
         desktopTrust.setChecked(getSharedPreferences("neverklear_usb",MODE_PRIVATE).getBoolean("enabled",false));
@@ -159,12 +232,12 @@ public final class MainActivity extends ComponentActivity {
                 "Trusted USB desktop session enabled. The desktop can list permitted SMS/MMS threads and request authorized exports. Disable when finished.":
                 "Trusted USB desktop acquisition disabled.");
         });
-        root.addView(desktopTrust);
-        sms = new CheckBox(this); sms.setText("Include accessible SMS records"); root.addView(sms);
-        mms = new CheckBox(this); mms.setText("Include accessible MMS records and parts"); root.addView(mms);
+        identityCard.addView(desktopTrust);
+        sms = new CheckBox(this); sms.setText("Include accessible SMS records"); scopeCard.addView(sms);
+        mms = new CheckBox(this); mms.setText("Include accessible MMS records and parts"); scopeCard.addView(mms);
         TextView rangeLabel=new TextView(this);
         rangeLabel.setText("Date scope (based on the phone clock; limits exported records)");
-        root.addView(rangeLabel);
+        scopeCard.addView(rangeLabel);
         dateWindow=new Spinner(this);
         String[] dateOptions={"Last 7 days","Last 30 days","Last 90 days","Last 365 days","All accessible history"};
         ArrayAdapter<String> dateAdapter=new ArrayAdapter<>(this,
@@ -172,30 +245,30 @@ public final class MainActivity extends ComponentActivity {
         dateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         dateWindow.setAdapter(dateAdapter);
         dateWindow.setSelection(1);
-        root.addView(dateWindow);
+        scopeCard.addView(dateWindow);
         mmsBinary=new CheckBox(this);
         mmsBinary.setText("Include MMS photo, video and other binary payloads (can be several GB)");
         mmsBinary.setChecked(false);
         mmsBinary.setEnabled(false);
         mms.setOnCheckedChangeListener((button,checked)->mmsBinary.setEnabled(checked && !running));
-        root.addView(mmsBinary);
+        scopeCard.addView(mmsBinary);
         TextView scopeTitle=new TextView(this);
         scopeTitle.setText("Conversation scope (SMS/MMS only; RCS-only chats may be absent)");
-        scopeTitle.setTextSize(17);root.addView(scopeTitle);
+        scopeTitle.setTextSize(17);scopeTitle.setTag("ui_note");conversationsCard.addView(scopeTitle);
         conversationScopeLabel=new TextView(this);
         conversationScopeLabel.setText("All accessible SMS/MMS conversations — select a subset to avoid unrelated messages.");
-        root.addView(conversationScopeLabel);
+        conversationsCard.addView(conversationScopeLabel);
         findConversations=new Button(this);
         findConversations.setText("Select conversations / contacts");
         findConversations.setOnClickListener(v -> scanConversations());
-        root.addView(findConversations);
+        conversationsCard.addView(findConversations);
         clearConversations=new Button(this);
         clearConversations.setText("Reset to all accessible conversations");
         clearConversations.setOnClickListener(v -> {
             selectedThreads.clear();selectedContactLabels.clear();
             conversationScopeLabel.setText("All accessible SMS/MMS conversations.");
         });
-        root.addView(clearConversations);
+        conversationsCard.addView(clearConversations);
         contactPermission=new Button(this);
         contactPermission.setText("Enable saved contact names (optional)");
         contactPermission.setOnClickListener(v -> {
@@ -206,27 +279,28 @@ public final class MainActivity extends ComponentActivity {
                 contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS);
             }
         });
-        root.addView(contactPermission);
+        conversationsCard.addView(contactPermission);
         exportCatalog=new Button(this);
         exportCatalog.setText("Save conversation catalog for PC (no message bodies)");
         exportCatalog.setOnClickListener(v -> chooseCatalogDestination());
-        root.addView(exportCatalog);
+        conversationsCard.addView(exportCatalog);
         loadRequest=new Button(this);
         loadRequest.setText("Load desktop selection request (approve on phone)");
         loadRequest.setOnClickListener(v -> selectRequest());
-        root.addView(loadRequest);
+        conversationsCard.addView(loadRequest);
         permission = new Button(this); permission.setText("Request message access");
         permission.setOnClickListener(v -> {
             if (!consent.isChecked()) { status.setText("Confirm authorization first."); return; }
             if (hasAccess()) { status.setText("Message access granted by Android."); return; }
             messagePermissionLauncher.launch(Manifest.permission.READ_SMS);
-        }); root.addView(permission);
-        start = new Button(this); start.setText("Choose local export destination"); root.addView(start);
-        cancel = new Button(this); cancel.setText("Cancel acquisition"); cancel.setEnabled(false); root.addView(cancel);
-        progress = new ProgressBar(this); progress.setVisibility(View.GONE); root.addView(progress);
-        status = new TextView(this); status.setTextSize(16); status.setTextIsSelectable(true); status.setText("Awaiting authorization."); root.addView(status);
+        }); exportCard.addView(permission);
+        start = new Button(this); start.setText("Choose local export destination"); start.setTag("ui_primary"); exportCard.addView(start);
+        cancel = new Button(this); cancel.setText("Cancel acquisition"); cancel.setTag("ui_danger"); cancel.setEnabled(false); exportCard.addView(cancel);
+        progress = new ProgressBar(this); progress.setVisibility(View.GONE); exportCard.addView(progress);
+        status = new TextView(this); status.setTextSize(16); status.setTextIsSelectable(true); status.setText("Awaiting authorization."); status.setTag("ui_status"); exportCard.addView(status);
         start.setOnClickListener(v -> choose());
         cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
+        AndroidAppearance.apply(this,root,AndroidAppearance.load(this));
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
     private boolean hasContactAccess() { return checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED; }
