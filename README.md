@@ -281,8 +281,13 @@ See `LOGS/BUILD LOGS/068-readable-dates-export-folder-and-mms-media.md`.
 
 ## Branded Clean, Matrix and Cherry Blossom desktop / Android interface
 
-Windows desktop now opens to **Acquisition**, **Review & Export**, and
-**Guide** tabs, rather than one long scrolling form. Use the **File** menu
+Windows desktop now opens to just **Acquire** and **Results & Export**
+tabs. An on-demand **Help → Quick start guide** dialog replaces the old Guide
+tab, while **Tools** contains Android permission/RCS actions and optional
+manual thread selection. Exact dates are hidden until Custom dates is expanded.
+The searchable conversation table fills the center, and the authorization,
+destination and Acquire buttons stay in a fixed bottom bar. Progress appears
+only during an operation and is shown on both tabs. Use the **File** menu
 for the verified ZIP, export folder, case package, pictures/videos, and Exit;
 use **View → Themes** to choose **Clean**, **Matrix**, or
 **Cherry Blossom**. The theme remains selected between launches in a
@@ -327,3 +332,11 @@ No changes were made to the SMS/MMS/accessible RCS extraction algorithms,
 USB evidence format, SHA-256 validation, or storage permissions.
 Read `LOGS/BUILD LOGS/070-ux-research-and-three-themes.md` for the
 library comparison and validation checklist.
+
+## Minimal desktop workbench (current layout)
+
+The **Acquire** tab focuses on a single case flow: Phone → Message scope → Conversations → Acquire. Use **All conversations** or **Choose one contact…** to select genuinely different phone-side retrieval paths, then check the specific conversations to include if needed. An expandable **Custom dates…** control and the **Tools** menu keep unusual controls out of the default workflow. A pinned bottom bar shows the number of conversations and estimated SMS/MMS records, a selectable evidence destination, authorization and a clearly labeled Acquire action. The idle progress panel is hidden, leaving more room for the conversation table. During phone transfer or report/media export, progress is visible on both tabs.
+
+The **Results & Export** tab has four primary actions: open a verified ZIP, save readable case reports, save individual photos/videos, or open the generated case folder. Separate PDF and authorized external RCS import remain available in the File menu. Clean, Matrix and Cherry Blossom themes and the `https://www.neverklear.tech` Help link are unchanged.
+
+UI validation includes headless smoke tests at 1100×720 and 1250×780. See `LOGS/BUILD LOGS/072-minimal-acquisition-workbench.md`; real Windows display scaling and Pixel end-to-end verification are still needed.
