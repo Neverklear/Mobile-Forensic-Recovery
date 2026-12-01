@@ -28,6 +28,9 @@ try {
         & $git archive --format=zip "--output=$scratch" HEAD -- $whitelist
         if ($LASTEXITCODE -ne 0) { throw "Git archive failed." }
         Expand-Archive -LiteralPath $scratch -DestinationPath $where
+        # Publish a concise source README; keep the long internal project
+        # history in the private repository. No internal Git history is copied.
+        Copy-Item -LiteralPath (Join-Path $where "docs\PUBLIC_README.md") -Destination (Join-Path $where "README.md") -Force
         & python (Join-Path $where "scripts\audit_public_snapshot.py") $where
         if ($LASTEXITCODE -ne 0) {
             Remove-Item -LiteralPath $where -Recurse -Force
