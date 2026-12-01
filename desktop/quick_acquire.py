@@ -455,34 +455,27 @@ def main():
     start_button.pack(side="right",padx=3)
     cancel_button=ttk.Button(buttons,text="Cancel acquisition",
                              command=lambda:cancel(),state="disabled")
-    acquisition=ttk.LabelFrame(review_tab,text="VERIFIED EVIDENCE / REPORTS & MEDIA",
-                                padding=12)
+    acquisition=ttk.LabelFrame(review_tab,text="VERIFIED RESULTS",padding=12)
     acquisition.pack(fill="both",expand=True,padx=6,pady=5)
-    ttk.Label(acquisition,text="Open an existing evidence ZIP or acquire on the first tab. "
-              "Use separate actions for readable court reports and pictures/videos.",
+    ttk.Label(acquisition,text="Browse verified conversations or open a saved evidence ZIP.",
               style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     file_actions=ttk.Frame(acquisition)
-    file_actions.pack(fill="x",pady=(6,1))
-    primary_actions=ttk.Frame(file_actions);primary_actions.pack(fill="x",pady=(0,3))
-    secondary_actions=ttk.Frame(file_actions);secondary_actions.pack(fill="x")
-    package_button=ttk.Button(primary_actions,text="Create readable case package",
+    file_actions.pack(fill="x",pady=(0,10))
+    ttk.Button(file_actions,text="Open evidence ZIP…",
+               command=lambda:open_prior()).pack(side="left",padx=(0,10))
+    package_button=ttk.Button(file_actions,text="Save readable case reports",
                               command=lambda:create_package(),state="disabled")
-    package_button.pack(side="left",padx=(0,5))
-    media_button=ttk.Button(primary_actions,text="Save MMS pictures/videos…",
+    package_button.pack(side="left",padx=(0,10))
+    media_button=ttk.Button(file_actions,text="Save photos / videos…",
                              command=lambda:choose_media_export(),state="disabled")
-    media_button.pack(side="left",padx=5)
-    open_package_button=ttk.Button(primary_actions,text="Open case package",
+    media_button.pack(side="left",padx=(0,10))
+    open_package_button=ttk.Button(file_actions,text="Open case folder",
                               command=lambda:open_package(),state="disabled")
-    open_package_button.pack(side="left",padx=5)
-    pdf_button=ttk.Button(secondary_actions,text="Optional full PDF report",
+    open_package_button.pack(side="left")
+    # Secondary imports and standalone PDF are accessible under File/Tools,
+    # not competing with the four primary case-review actions.
+    pdf_button=ttk.Button(file_actions,text="Full PDF report",
                           command=lambda:save_pdf(),state="disabled")
-    pdf_button.pack(side="left",padx=5)
-    ttk.Button(secondary_actions,text="Open prior verified ZIP",
-               command=lambda:open_prior()).pack(side="left",padx=5)
-    ttk.Button(secondary_actions,text="Import authorized RCS JSON",
-               command=lambda:open_rcs()).pack(side="left",padx=5)
-    ttk.Button(secondary_actions,text="Open case folder",
-               command=lambda:open_folder()).pack(side="left",padx=5)
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -1212,6 +1205,10 @@ def main():
     file_menu.add_separator()
     file_menu.add_command(label="Create case package",command=create_package)
     file_menu.add_command(label="Save MMS pictures / videos…",command=choose_media_export)
+    file_menu.add_command(label="Export full PDF report…",command=save_pdf)
+    file_menu.add_command(label="Open case destination",command=open_folder)
+    file_menu.add_separator()
+    file_menu.add_command(label="Import separately authorized RCS JSON…",command=open_rcs)
     file_menu.add_separator()
     file_menu.add_command(label="Exit",command=window.destroy)
     menubar.add_cascade(label="File",menu=file_menu)
