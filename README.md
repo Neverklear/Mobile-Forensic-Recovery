@@ -179,3 +179,61 @@ adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 ```
 
 Regrant READ_CONTACTS on the phone and enable its trusted desktop USB switch if needed. The contact choice is made before any message catalog loads. Do not acquire real evidence until the Android build, test suite and a physical Pixel test confirm correct selection, hash integrity and PDF scope. See `LOGS/BUILD LOGS/065-contacts-first-acquisition.md`.
+
+
+## Readable case package — texts, MMS, and verified court review evidence
+
+The desktop USB workflow now **automatically** produces a separate, verified
+review folder after the phone evidence ZIP has been acquired and checked.
+You do not need to dig through raw JSON or a mixed single report.
+
+```
+Case_CASEID_UTC_UNIQUE/
+  Text_Messages.html                  SMS + readable MMS/RCS-like text
+  MMS_and_Pictures.html               MMS conversations and linked photos/media
+  Evidence/
+    Original_Acquisition.zip          Verified byte-for-byte acquired ZIP
+    Media/                            SHA-256-verified MMS binaries, when present
+    SHA256SUMS.txt                    File-by-file hash inventory
+    Source_Manifest.json              Acquired metadata and ZIP entry hashes
+    Media_Metadata.json               MIME, byte counts, hashes, optional EXIF GPS
+    USB_Transfer_Audit.json           If collected by USB
+    Chain_of_Custody.csv              Automated package entry, not a fabricated custody chain
+    READ_ME_FIRST.txt
+```
+
+Open either HTML report in a browser; it is readable, searchable, and printable.
+These files are derivatives of the verified acquisition, never the original source.
+A full PDF report remains available as an optional desktop action. The app also
+offers **Create readable case package** for an existing verified ZIP and **Open
+case package** after generation.
+
+Source and media are SHA-256 verified, including independent verification of
+the ZIP and every embedded ZIP entry. Extracted media retain the source bytes.
+Photo GPS information is included **only when actually present as embedded EXIF
+metadata**; missing GPS/location is explicitly not inferred. Phone or message
+origin and authorship are not independently established. The bundle is designed
+for review and evidentiary preservation, not an assurance of court admissibility.
+
+From PowerShell, in the repo root:
+
+```powershell
+git fetch origin
+git switch development/logical-export
+git pull --ff-only origin development/logical-export
+python -m pip install -r .\desktop\requirements.txt
+python -m unittest discover -s .\desktop -p "test_*.py"
+.\Launch-Neverklear.cmd
+```
+
+To check a produced package against its inventory and re-verify its original
+ZIP (use the actual Case_... path):
+
+```powershell
+python .\desktop\case_package.py "C:\Path\To\Case_CASEID_UTC_UNIQUE"
+```
+
+Record the separately calculated SHA-256 of `Evidence/SHA256SUMS.txt` in your
+investigator notes. Preserve the package unmodified and maintain the full,
+actual chain of custody separately; the auto-generated CSV is only a starting
+record. Full details: `LOGS/BUILD LOGS/067-readable-court-review-package.md`.
