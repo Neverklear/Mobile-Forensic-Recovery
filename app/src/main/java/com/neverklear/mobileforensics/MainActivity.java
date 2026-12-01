@@ -275,8 +275,26 @@ public final class MainActivity extends ComponentActivity {
         scopeCard.addView(rangeLabel);
         dateWindow=new Spinner(this);
         String[] dateOptions={"Last 7 days","Last 30 days","Last 90 days","Last 365 days","All accessible history"};
-        ArrayAdapter<String> dateAdapter=new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item,dateOptions);
+        ArrayAdapter<String> dateAdapter=new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,dateOptions) {
+            private TextView themed(View original) {
+                TextView label=(TextView)original;
+                AndroidAppearance.Palette active=AndroidAppearance.palette(
+                        AndroidAppearance.load(MainActivity.this));
+                label.setTextColor(active.text);
+                label.setBackgroundColor(active.surface);
+                label.setPadding(dp(10),dp(10),dp(10),dp(10));
+                return label;
+            }
+            @Override public View getView(int position,View recycled,
+                                         android.view.ViewGroup container) {
+                return themed(super.getView(position,recycled,container));
+            }
+            @Override public View getDropDownView(int position,View recycled,
+                                         android.view.ViewGroup container) {
+                return themed(super.getDropDownView(position,recycled,container));
+            }
+        };
         dateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         dateWindow.setAdapter(dateAdapter);
         dateWindow.setSelection(1);
