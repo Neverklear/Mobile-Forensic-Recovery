@@ -30,8 +30,8 @@ DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
 def main():
     window=tk.Tk()
     window.title("NEVERKLEAR | Mobile Forensic Recovery — USB acquisition")
-    window.geometry("1300x860")
-    window.minsize(990,700)
+    window.geometry("1250x780")
+    window.minsize(940,650)
     status=tk.StringVar(value="Connect an authorized Android phone. Initial SMS/Contacts permission and USB trust are approved once on the phone.")
     serial=tk.StringVar()
     case=tk.StringVar(value="LAB-USB")
@@ -67,6 +67,9 @@ def main():
     restricted_probe_cache={}
     rcs_status=tk.StringVar(value="RCS provider access: not checked")
     rowids={}
+    selection_summary=tk.StringVar(value="No conversations loaded")
+    acquire_button_text=tk.StringVar(value="Acquire")
+    custom_dates_visible=tk.BooleanVar(value=False)
     theme_controller=ThemeController(window)
     active_theme=tk.StringVar(value=preference_theme())
 
@@ -79,87 +82,95 @@ def main():
             icon_image=Image.open(icon_path).convert("RGBA")
             window_icon=ImageTk.PhotoImage(icon_image.resize((64,64),Image.Resampling.LANCZOS))
             window.iconphoto(True,window_icon)
-            logo=ImageTk.PhotoImage(icon_image.resize((57,57),Image.Resampling.LANCZOS))
+            logo=ImageTk.PhotoImage(icon_image.resize((38,38),Image.Resampling.LANCZOS))
             window._neverklear_icons=(window_icon,logo)
     except (OSError,ImportError,tk.TclError):
         pass
 
-    header=ttk.Frame(window,style="Header.TFrame",padding=(20,12))
+    # A compact title bar keeps the acquisition workbench visible at 1366x768.
+    header=ttk.Frame(window,style="Header.TFrame",padding=(15,7))
     header.pack(fill="x")
     if logo is not None:
-        ttk.Label(header,image=logo,style="Subtitle.TLabel").pack(side="left",padx=(0,13))
+        ttk.Label(header,image=logo,style="Subtitle.TLabel").pack(side="left",padx=(0,9))
     header_text=ttk.Frame(header,style="Header.TFrame")
     header_text.pack(side="left",fill="x",expand=True)
-    ttk.Label(header_text,text="NEVERKLEAR  /  DIGITAL EVIDENCE LAB",
-              style="Brand.TLabel").pack(anchor="w")
     ttk.Label(header_text,text="Mobile Forensic Recovery",
               style="Title.TLabel").pack(anchor="w")
-    ttk.Label(header_text,text="Authorized USB collection · verified evidence · readable reports",
-              style="Subtitle.TLabel").pack(anchor="w")
-    ttk.Button(header,text="Help  ↗",style="Accent.TButton",
-               command=lambda:webbrowser.open("https://www.neverklear.tech")).pack(
-                   side="right",padx=(12,0))
+    ttk.Label(header_text,text="NEVERKLEAR   /   Digital Evidence Lab",
+              style="Brand.TLabel").pack(anchor="w")
+    ttk.Button(header,text="Help  ↗",command=lambda:webbrowser.open(
+               "https://www.neverklear.tech")).pack(side="right",padx=8)
 
     navigation=ttk.Notebook(window)
-    navigation.pack(fill="both",expand=True,padx=14,pady=(10,4))
-    acquire_tab=ttk.Frame(navigation,padding=(8,7))
+    navigation.pack(fill="both",expand=True,padx=12,pady=(4,2))
+    acquire_tab=ttk.Frame(navigation,padding=(6,5))
     review_tab=ttk.Frame(navigation,padding=(8,7))
-    guide_tab=ttk.Frame(navigation,padding=(16,16))
-    navigation.add(acquire_tab,text="  01  Acquisition  ")
-    navigation.add(review_tab,text="  02  Review & Export  ")
-    navigation.add(guide_tab,text="  03  Guide  ")
+    navigation.add(acquire_tab,text="  Acquire  ")
+    navigation.add(review_tab,text="  Results & Export  ")
 
-    connection=ttk.LabelFrame(acquire_tab,text="01  /  CONNECTED PHONE & CASE",padding=10)
-    connection.pack(fill="x",padx=6,pady=(3,8))
+    connection=ttk.LabelFrame(acquire_tab,text="1   PHONE",padding=(9,7))
+    connection.pack(fill="x",padx=6,pady=(2,5))
     upper=ttk.Frame(connection);upper.pack(fill="x")
     ttk.Label(upper,text="Phone").pack(side="left")
     device=ttk.Combobox(upper,textvariable=serial,state="readonly",width=28,values=[])
     device.pack(side="left",padx=8)
-    ttk.Button(upper,text="Detect / refresh",command=lambda:detect()).pack(side="left",padx=3)
-    ttk.Button(upper,text="Open phone permissions",command=lambda:open_phone()).pack(side="left",padx=3)
-    ttk.Button(upper,text="RCS access",command=lambda:manage_rcs()).pack(side="left",padx=3)
-    ttk.Label(upper,textvariable=rcs_status).pack(side="left",padx=6)
-    ttk.Label(upper,text="Case / ticket ID").pack(side="left",padx=(24,3))
-    ttk.Entry(upper,textvariable=case,width=22).pack(side="left",padx=4)
-    scope=ttk.LabelFrame(acquire_tab,text="02  /  DATE RANGE & SOURCE TYPES",padding=10)
-    scope.pack(fill="x",padx=6,pady=(0,8))
+    ttk.Button(upper,text="Refresh",command=lambda:detect()).pack(side="left",padx=3)
+    ttk.Label(upper,text="Case ID").pack(side="left",padx=(18,4))
+    ttk.Entry(upper,textvariable=case,width=20).pack(side="left",padx=3)
+    ttk.Label(upper,textvariable=rcs_status,style="Muted.TLabel").pack(side="right",padx=8)
+    scope=ttk.LabelFrame(acquire_tab,text="2   MESSAGE SCOPE",padding=(9,7))
+    scope.pack(fill="x",padx=6,pady=(0,5))
     line=ttk.Frame(scope);line.pack(fill="x")
-    ttk.Label(line,text="Read").pack(side="left")
-    ttk.Combobox(line,textvariable=days,state="readonly",values=list(DAYS),width=23).pack(side="left",padx=7)
-    ttk.Checkbutton(line,text="SMS",variable=sms).pack(side="left",padx=11)
-    ttk.Checkbutton(line,text="MMS",variable=mms).pack(side="left",padx=11)
-    ttk.Checkbutton(line,text="Include MMS photos/videos (can be several GB)",
-                   variable=media).pack(side="left",padx=11)
-    # Two independent acquisition entry points; do NOT load a full message
-    # catalog before the operator chooses the single-contact path.
-    load_contact_button=ttk.Button(line,text="Load ONE contact's conversations",
+    ttk.Label(line,text="Dates").pack(side="left")
+    ttk.Combobox(line,textvariable=days,state="readonly",
+                 values=list(DAYS),width=19).pack(side="left",padx=7)
+    ttk.Checkbutton(line,text="SMS",variable=sms).pack(side="left",padx=10)
+    ttk.Checkbutton(line,text="MMS / RCS-like",variable=mms).pack(side="left",padx=8)
+    ttk.Checkbutton(line,text="Include pictures & videos",
+                    variable=media).pack(side="left",padx=12)
+    custom_dates_button=ttk.Button(line,text="Custom dates…",
+                                    command=lambda:toggle_custom_dates())
+    custom_dates_button.pack(side="right",padx=4)
+    exact=ttk.Frame(scope)
+    ttk.Label(exact,text="From  (YYYY-MM-DD)").pack(side="left",padx=(2,5))
+    ttk.Entry(exact,textvariable=from_date,width=13).pack(side="left",padx=(0,15))
+    ttk.Label(exact,text="Through  (YYYY-MM-DD)").pack(side="left",padx=(0,5))
+    ttk.Entry(exact,textvariable=through_date,width=13).pack(side="left")
+    ttk.Label(exact,text="Inclusive dates • workstation local time",
+              style="Muted.TLabel").pack(side="left",padx=12)
+
+    # Build the fixed acquisition footer BEFORE the expandable conversation
+    # list so it remains reachable on laptops and at increased display scaling.
+    acquisition_controls=ttk.Frame(acquire_tab,padding=(9,7))
+    acquisition_controls.pack(side="bottom",fill="x",padx=6,pady=(3,6))
+
+    browser=ttk.LabelFrame(acquire_tab,text="3   CONVERSATIONS",padding=(9,7))
+    browser.pack(fill="both",expand=True,padx=6,pady=(0,4))
+    browser_header=ttk.Frame(browser)
+    browser_header.pack(fill="x",pady=(0,5))
+    source_label=tk.StringVar(value="Choose All conversations or One contact to load.")
+    ttk.Label(browser_header,textvariable=source_label).pack(side="left",fill="x",expand=True)
+    # Two genuinely different phone-side paths, not an all-list client filter.
+    load_contact_button=ttk.Button(browser_header,text="Choose one contact…",
                                    command=lambda:load_phone_contacts())
-    load_contact_button.pack(side="right",padx=5)
-    load_button=ttk.Button(line,text="Load ALL conversations",
+    load_contact_button.pack(side="right",padx=(7,0))
+    load_button=ttk.Button(browser_header,text="All conversations",
                            command=lambda:load_catalog())
-    load_button.pack(side="right",padx=5)
-    exact=ttk.Frame(scope);exact.pack(fill="x",pady=(7,0))
-    ttk.Label(exact,text="Or exact local dates — From (YYYY-MM-DD)").pack(side="left")
-    ttk.Entry(exact,textvariable=from_date,width=13).pack(side="left",padx=(6,12))
-    ttk.Label(exact,text="Through (YYYY-MM-DD)").pack(side="left")
-    ttk.Entry(exact,textvariable=through_date,width=13).pack(side="left",padx=6)
-    ttk.Label(exact,text="Leave both blank to use the preset; inclusive dates use this PC's time zone.").pack(side="left",padx=12)
-    browser=ttk.LabelFrame(acquire_tab,text="03  /  CONVERSATIONS & LIVE PROGRESS",padding=10)
-    browser.pack(fill="both",expand=True,padx=6,pady=(0,7))
-    source_label=tk.StringVar(value="Choose Load ALL or Load ONE contact above. No conversations loaded yet.")
-    ttk.Label(browser,textvariable=source_label).pack(anchor="w",pady=(0,4))
-    activity=ttk.Frame(browser)
-    activity.pack(fill="x",pady=(0,6))
-    progress_phase=tk.StringVar(value="Ready — no acquisition running.")
-    progress_detail=tk.StringVar(value="Choose an acquisition scope, then click Acquire.")
+    load_button.pack(side="right",padx=(7,0))
+    progress_phase=tk.StringVar(value="Ready")
+    progress_detail=tk.StringVar(value="")
     elapsed_label=tk.StringVar(value="")
+    activity=ttk.Frame(acquisition_controls)
     ttk.Label(activity,textvariable=progress_phase,
-              font=("TkDefaultFont",9,"bold")).pack(side="top",anchor="w")
+              style="Brand.TLabel").pack(anchor="w")
     progressbar=ttk.Progressbar(activity,mode="indeterminate",maximum=100)
     progressbar.pack(fill="x",pady=3)
-    activity_detail=ttk.Frame(activity);activity_detail.pack(fill="x")
-    ttk.Label(activity_detail,textvariable=progress_detail).pack(side="left")
-    ttk.Label(activity_detail,textvariable=elapsed_label).pack(side="right")
+    activity_detail=ttk.Frame(activity)
+    activity_detail.pack(fill="x")
+    ttk.Label(activity_detail,textvariable=progress_detail,
+              style="Muted.TLabel").pack(side="left")
+    ttk.Label(activity_detail,textvariable=elapsed_label,
+              style="Muted.TLabel").pack(side="right")
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
     ttk.Label(searchline,text="Search contacts, phone numbers or previews").pack(side="left")
     ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
