@@ -1,1 +1,2 @@
 reportlab>=4.2,<5
+Pillow>=11,<13  # Read embedded photo EXIF/GPS; never change acquired media
