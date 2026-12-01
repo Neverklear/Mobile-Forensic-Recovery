@@ -200,6 +200,45 @@ def _media_copies(zipfile, entry_hashes, records, media_dir):
     return media, ordered
 
 
+def verify_case_package(folder):
+    """Read and verify each file listed in SHA256SUMS, no path traversal."""
+    package = Path(folder).resolve()
+    inventory = package / "Evidence" / "SHA256SUMS.txt"
+    if not inventory.is_file():
+        raise ValueError("Evidence/SHA256SUMS.txt not found")
+    lines = inventory.read_text(encoding="utf-8").splitlines()
+    expected = {}
+    for line in lines:
+        if not line or line.startswith("#"):
+            continue
+        matched = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_./-]+)", line)
+        if matched is None:
+            raise ValueError("Invalid SHA256SUMS format")
+        digest, relative = matched.groups()
+        candidate = Path(relative)
+        if candidate.is_absolute() or ".." in candidate.parts or relative in expected:
+            raise ValueError("Unsafe or repeated hash inventory path")
+        path = package.joinpath(*candidate.parts)
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(package):
+            raise ValueError("Missing, unsafe or substituted evidence file: " + relative)
+        expected[relative] = digest
+    actual = {p.relative_to(package).as_posix() for p in package.rglob("*")
+              if p.is_file() and p != inventory}
+    if actual != set(expected):
+        raise ValueError("Unexpected or missing files compared with SHA256SUMS")
+    for relative, digest in sorted(expected.items()):
+        if sha256_file(package.joinpath(*Path(relative).parts)) != digest:
+            raise ValueError("SHA-256 mismatch: " + relative)
+    # Full source ZIP verification includes internal manifest and entry hashes.
+    original = package / "Evidence" / "Original_Acquisition.zip"
+    if not original.is_file():
+        raise ValueError("Original acquisition evidence not found")
+    verify(original, expected["Evidence/Original_Acquisition.zip"])
+    return {"files_verified": len(expected),
+            "original_zip_sha256": expected["Evidence/Original_Acquisition.zip"],
+            "inventory_sha256": sha256_file(inventory)}
+
+
 def export_case_package(source_zip, case_folder, expected_sha256=None, progress=None):
     """Build two readable HTML files + Evidence folder. Return final directory.
 
@@ -330,3 +369,18 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Verify a Neverklear readable case folder against its SHA-256 inventory.")
+    parser.add_argument("case_folder", help="Path to Case_... folder")
+    args = parser.parse_args()
+    try:
+        result = verify_case_package(args.case_folder)
+    except (ValueError, OSError, KeyError) as exc:
+        parser.exit(1, "VERIFICATION FAILED: " + str(exc) + "\n")
+    print("VERIFIED " + str(result["files_verified"]) + " packaged files")
+    print("Original ZIP SHA-256: " + result["original_zip_sha256"])
+    print("Inventory SHA-256: " + result["inventory_sha256"])
