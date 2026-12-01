@@ -397,6 +397,15 @@ def main():
         display_rows()
     clear_button=ttk.Button(actions,text="Clear checked",command=clear_selection)
     visible_button=ttk.Button(actions,text="Check all matching",command=select_visible)
+    def restore_full_scope():
+        if loaded_catalog and not loaded_contact_id:
+            set_acquisition_mode("all")
+        else:
+            messagebox.showinfo(
+                "Load all conversations",
+                "Use All conversations to retrieve the full catalog before "
+                "selecting or restoring full scope.",parent=window)
+
     def set_acquisition_mode(mode,contact_name=None):
         acquire_mode.set(mode)
         selected.clear()
@@ -494,34 +503,71 @@ def main():
             transcript.insert("end",f"\nPreview limited to 1,000 of {len(messages)} records. PDF includes all.\n")
         transcript.configure(state="disabled")
     conversations.bind("<<ListboxSelect>>",show_thread)
-    guide_title=ttk.Label(guide_tab,text="Operator guide",style="Title.TLabel")
-    guide_title.pack(anchor="w",pady=(5,14))
-    guide_help=tk.Text(guide_tab,wrap="word",height=15,relief="flat",
-                       font=("Segoe UI",11),padx=17,pady=16)
-    guide_help.pack(fill="both",expand=True)
-    guide_help.insert("1.0",
-        "01   CONNECT\nConnect an authorized Android phone, select it, "
-        "confirm the case/ticket reference, and enable the required phone permissions.\n\n"
-        "02   CHOOSE A SCOPE\nUse Load ALL conversations or Load ONE contact's "
-        "conversations. The one-contact path does not transfer a full message catalog. "
-        "Choose exact or preset dates and enable MMS media if pictures/videos are needed.\n\n"
-        "03   REVIEW & ACQUIRE\nReview selected threads, confirm authorization, "
-        "choose the case export folder, and start acquisition. Follow the phase and "
-        "progress display. Keep the device connected until evidence integrity is verified.\n\n"
-        "04   EXPORT & VERIFY\nThe Review & Export tab shows the verified conversations. "
-        "Create readable case reports or save individual MMS pictures/videos to a "
-        "chosen folder. Original source ZIPs and SHA-256 evidence are preserved.\n\n"
-        "EVIDENCE LIMITATIONS\nThis is a logical collection of accessible records, "
-        "not a complete device image. Contact names are not identity proof, and "
-        "integrity hashes alone do not establish admissibility. Record actual custody "
-        "and device-handling actions separately.\n\n"
-        "HELP\nVisit https://www.neverklear.tech for Neverklear support.")
-    guide_help.configure(state="disabled")
+    def show_getting_started():
+        """On-demand help instead of a permanently visible third tab."""
+        popup=tk.Toplevel(window)
+        popup.title("Getting started  ·  Mobile Forensic Recovery")
+        popup.geometry("690x470")
+        popup.transient(window)
+        popup.grab_set()
+        frame=ttk.Frame(popup,padding=18)
+        frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Quick start",style="Title.TLabel").pack(anchor="w",pady=(0,10))
+        content=tk.Text(frame,wrap="word",height=14,relief="flat",
+                        font=("Segoe UI",11),padx=9,pady=8)
+        content.pack(fill="both",expand=True)
+        content.insert("1.0",
+            "1  CONNECT AND CHOOSE A DATE RANGE\n"
+            "Connect an authorized Android phone, select the device and case ID. "
+            "Choose a date preset, or expand Custom dates. Include pictures and "
+            "videos if you need the underlying MMS media.\n\n"
+            "2  FIND THE CONVERSATIONS\n"
+            "Click All conversations to load everything in the date range, or "
+            "Choose one contact to load only that person's matching threads. "
+            "Check or uncheck rows to refine a contact selection. For individual "
+            "selection after loading All, use Tools > Select individual threads.\n\n"
+            "3  ACQUIRE\n"
+            "Review the selected conversation count at the bottom, choose the "
+            "evidence destination, confirm authorization and click Acquire. "
+            "The progress panel appears during collection and verification. "
+            "Keep the phone connected until the evidence ZIP is verified.\n\n"
+            "4  REVIEW AND EXPORT\n"
+            "Open the Results & Export tab to browse verified conversations, "
+            "create human-readable reports, or save each MMS photo/video as a "
+            "separate file. Original evidence and hashes are retained.\n\n"
+            "DEVICE TOOLS\n"
+            "Android permissions and restricted RCS controls are under Tools. "
+            "Themes are under View > Themes.\n\n"
+            "LIMITATIONS\n"
+            "Logical collection may omit private RCS, deleted data and "
+            "unavailable media. Contact names are not authenticated identities; "
+            "record actual chain of custody for evidentiary handling.")
+        content.configure(state="disabled")
+        ttk.Button(frame,text="Close",command=popup.destroy).pack(anchor="e",pady=(10,0))
+
     status_bar=ttk.Frame(window,style="Header.TFrame",padding=(18,9))
     status_bar.pack(fill="x")
     ttk.Label(status_bar,text="●",style="Brand.TLabel").pack(side="left",padx=(0,8))
     ttk.Label(status_bar,textvariable=status,style="Status.TLabel",
               wraplength=1100).pack(side="left",fill="x",expand=True)
+
+    def toggle_custom_dates():
+        expanded=not custom_dates_visible.get()
+        custom_dates_visible.set(expanded)
+        if expanded:
+            exact.pack(fill="x",pady=(6,0),after=line)
+        else:
+            exact.pack_forget()
+        update_custom_date_caption()
+
+    def update_custom_date_caption(*_):
+        active=bool(from_date.get().strip() or through_date.get().strip())
+        custom_dates_button.configure(
+            text=("Hide custom dates" if custom_dates_visible.get()
+                  else "Custom dates (active)…" if active else "Custom dates…"))
+
+    from_date.trace_add("write",update_custom_date_caption)
+    through_date.trace_add("write",update_custom_date_caption)
 
     def serial_required():
         value=serial.get()
@@ -1172,19 +1218,25 @@ def main():
              value=theme,command=lambda name=theme:theme_controller.apply(name))
     view_menu.add_cascade(label="Themes",menu=themes_menu)
     view_menu.add_separator()
-    view_menu.add_command(label="Acquisition",command=lambda:navigation.select(acquire_tab))
-    view_menu.add_command(label="Review & Export",command=lambda:navigation.select(review_tab))
-    view_menu.add_command(label="Guide",command=lambda:navigation.select(guide_tab))
+    view_menu.add_command(label="Acquire",command=lambda:navigation.select(acquire_tab))
+    view_menu.add_command(label="Results & Export",command=lambda:navigation.select(review_tab))
     menubar.add_cascade(label="View",menu=view_menu)
+    tools_menu=tk.Menu(menubar,tearoff=False)
+    tools_menu.add_command(label="Open Android companion / permissions",command=open_phone)
+    tools_menu.add_command(label="Manage RCS access",command=manage_rcs)
+    tools_menu.add_separator()
+    tools_menu.add_command(label="Select individual threads from loaded All",command=switch_to_manual)
+    tools_menu.add_command(label="Restore full-thread acquisition mode",command=restore_full_scope)
+    menubar.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menubar,tearoff=False)
     help_menu.add_command(label="Help / Neverklear website      F1",
              command=lambda:webbrowser.open("https://www.neverklear.tech"))
-    help_menu.add_command(label="Getting started",command=lambda:navigation.select(guide_tab))
+    help_menu.add_command(label="Quick start guide",command=show_getting_started)
     help_menu.add_separator()
     help_menu.add_command(label="About",command=show_about)
     menubar.add_cascade(label="Help",menu=help_menu)
     window.configure(menu=menubar)
-    for menu in (menubar,file_menu,view_menu,themes_menu,help_menu):
+    for menu in (menubar,file_menu,view_menu,themes_menu,tools_menu,help_menu):
         theme_controller.register_menu(menu)
     window.bind_all("<Control-o>",lambda _:open_prior())
     window.bind_all("<F1>",lambda _:webbrowser.open("https://www.neverklear.tech"))
@@ -1200,7 +1252,10 @@ def main():
                 active_theme.set(theme)
                 navigation.select(acquire_tab)
                 navigation.select(review_tab)
-                navigation.select(guide_tab)
+                navigation.select(acquire_tab)
+                # Verify the smaller, responsive workbench remains navigable.
+                assert len(navigation.tabs())==2
+                assert start_button.winfo_exists()
             window.update_idletasks()
             print("NEVERKLEAR_UI_THEME_SMOKE_OK",flush=True)
             window.destroy()
