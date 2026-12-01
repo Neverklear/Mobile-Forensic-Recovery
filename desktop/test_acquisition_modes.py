@@ -27,6 +27,21 @@ class AcquisitionModeTests(unittest.TestCase):
         self.assertFalse(payload["all_threads"])
         self.assertEqual(payload["start_ms"],1790000000000)
 
+    def test_contact_excludes_unchecked_threads_with_no_all_fallback(self):
+        catalog=sample_catalog(10)
+        checked={"1","7"}
+        plan=acquisition_plan("contact",catalog,checked)
+        self.assertEqual(plan["threads"],["1","7"])
+        self.assertFalse(plan["all_threads"])
+        payload=options(case="CASE-ONE",contact_id="42",threads=plan["threads"],
+                        all_threads=plan["all_threads"])
+        self.assertEqual(payload["contact_id"],"42")
+        self.assertEqual(payload["threads"],["1","7"])
+        self.assertFalse(payload["all_threads"])
+        # All excluded must fail; no conversion to all device conversations.
+        with self.assertRaisesRegex(ValueError,"Choose a contact"):
+            acquisition_plan("contact",catalog,set())
+
     def test_manual_mode_behaves_like_existing_selection(self):
         self.assertEqual(acquisition_plan("manual",sample_catalog(),{"2"})["threads"],["2"])
 
