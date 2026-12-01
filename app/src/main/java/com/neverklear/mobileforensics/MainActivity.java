@@ -121,6 +121,28 @@ public final class MainActivity extends ComponentActivity {
         return card;
     }
 
+    private void spaceCards(LinearLayout card) {
+        for(int i=0;i<card.getChildCount();i++) {
+            View view=card.getChildAt(i);
+            if(!(view.getLayoutParams() instanceof LinearLayout.LayoutParams))continue;
+            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)view.getLayoutParams();
+            if(view instanceof Button) {
+                params.topMargin=dp(6);
+                params.bottomMargin=dp(3);
+            } else if(view instanceof CheckBox) {
+                params.topMargin=dp(5);
+                params.bottomMargin=dp(2);
+            } else if(view instanceof EditText) {
+                params.topMargin=dp(5);
+                params.bottomMargin=dp(9);
+            } else if(view instanceof ProgressBar) {
+                params.topMargin=dp(10);
+                params.bottomMargin=dp(10);
+            }
+            view.setLayoutParams(params);
+        }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(state != null) {
@@ -181,6 +203,19 @@ public final class MainActivity extends ComponentActivity {
         note.setTag("ui_note");
         note.setPadding(0,dp(10),0,0);
         hero.addView(note);
+        Button helpButton=new Button(this);
+        helpButton.setText("Help & Support  ↗");
+        helpButton.setContentDescription("Open Neverklear support website");
+        helpButton.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                     Uri.parse("https://www.neverklear.tech")));
+            } catch(android.content.ActivityNotFoundException exception) {
+                if(status!=null)status.setText(
+                    "No browser available; visit https://www.neverklear.tech");
+            }
+        });
+        hero.addView(helpButton);
         LinearLayout identityCard=visualCard(root,"01   /   CASE & AUTHORIZATION");
         LinearLayout scopeCard=visualCard(root,"02   /   MESSAGE SOURCES & DATE RANGE");
         LinearLayout conversationsCard=visualCard(root,"03   /   CONVERSATION SCOPE");
@@ -300,6 +335,10 @@ public final class MainActivity extends ComponentActivity {
         status = new TextView(this); status.setTextSize(16); status.setTextIsSelectable(true); status.setText("Awaiting authorization."); status.setTag("ui_status"); exportCard.addView(status);
         start.setOnClickListener(v -> choose());
         cancel.setOnClickListener(v -> { cancelled.set(true); status.setText("Cancellation requested. Keep app open."); });
+        for(LinearLayout block:new LinearLayout[]{
+                hero,identityCard,scopeCard,conversationsCard,exportCard}) {
+            spaceCards(block);
+        }
         AndroidAppearance.apply(this,root,AndroidAppearance.load(this));
     }
     private boolean hasAccess() { return checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED; }
