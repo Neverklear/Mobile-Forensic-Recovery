@@ -165,6 +165,8 @@ def main():
     ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
     count=tk.StringVar(value="0 selected")
     ttk.Label(searchline,textvariable=count).pack(side="right",padx=10)
+    ttk.Button(searchline,text="Show checked conversation",
+               command=lambda:jump_to_checked()).pack(side="right",padx=8)
     tablewrap=ttk.Frame(browser);tablewrap.pack(fill="both",expand=True,pady=6)
     columns=("check","contacts","sms","mms","latest","preview")
     table=ttk.Treeview(tablewrap,columns=columns,show="headings",selectmode="browse")
@@ -211,6 +213,21 @@ def main():
         else:
             count.set(f"{len(selected)} selected • {available} available")
     search.trace_add("write",display_rows)
+    def jump_to_checked():
+        if not selected:
+            messagebox.showinfo("No checked conversations",
+                                "Check at least one conversation in the table.",parent=window)
+            return
+        # A search or scrollbar position can hide the sole checked thread.
+        # Reset search only for viewing; never modify selection or scope.
+        search.set("")
+        tid=next((row["thread_id"] for row in loaded_catalog.get("conversations",[])
+                  if row["thread_id"] in selected),None)
+        if tid and table.exists(tid):
+            table.see(tid)
+            table.focus(tid)
+            table.selection_set(tid)
+
     def toggle_thread(tid):
         # The contact-only path may omit individual group or historical threads.
         # Never allow selection outside its phone-scoped catalog.
@@ -311,7 +328,9 @@ def main():
                    command=use_contact).pack(side="right")
         ttk.Button(footer,text="Cancel",command=dialog.destroy).pack(side="right",padx=8)
 
-    actions=ttk.Frame(browser);actions.pack(fill="x")
+    # Keep selection controls ABOVE the expanding table: the previous layout
+    # pushed these and the acquisition buttons outside the visible viewport.
+    actions=ttk.Frame(browser);actions.pack(fill="x",pady=(2,4),before=tablewrap)
     instruction=tk.StringVar(value="Load ALL to view everything, or ONE contact to load only matching threads.")
     ttk.Label(actions,textvariable=instruction).pack(side="left")
     def clear_selection():
@@ -375,8 +394,10 @@ def main():
             start_button.configure(text="Acquire selected")
         display_rows()
     acquisition_controls=ttk.LabelFrame(
-        acquire_tab,text="04  /  VERIFIED ACQUISITION",padding=10)
-    acquisition_controls.pack(fill="x",padx=6,pady=(0,7))
+        acquire_tab,text="ACQUISITION ACTIONS  /  CONFIRM & START",padding=10)
+    # Fixed-height controls must be allocated first, ahead of the expandable
+    # conversation table, or an 800px-tall Windows display hides Acquire.
+    acquisition_controls.pack(fill="x",padx=6,pady=(0,7),before=browser)
     destination_row=ttk.Frame(acquisition_controls)
     destination_row.pack(fill="x",pady=(0,5))
     ttk.Label(destination_row,text="Case export folder").pack(side="left")
