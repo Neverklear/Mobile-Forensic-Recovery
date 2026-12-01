@@ -1,7 +1,7 @@
 import base64,hashlib,json,unittest
 from unittest import mock
 from subprocess import CompletedProcess
-from usb_bridge import call,options,catalog,receive,contacts,check_contacts
+from usb_bridge import call,options,catalog,receive,contacts,check_contacts,private_file
 class DirectBridgeTests(unittest.TestCase):
     def fake(self,reply):
         def run(args,**kwargs):
@@ -67,6 +67,46 @@ class DirectBridgeTests(unittest.TestCase):
            adb="adb",runner=fake,reader=lambda serial,name:raw)
         self.assertEqual(check,sha)
         self.assertEqual(catalog_obj["conversations"][0]["preview"],"Hello")
+    def test_release_sideload_transfer_uses_protected_provider_not_run_as(self):
+        import tempfile
+        class Process:
+            returncode=0
+            def communicate(self,timeout):
+                self.timeout=timeout
+                return b"",b""
+        fake=Process()
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            with mock.patch("usb_bridge.subprocess.Popen",return_value=fake) as subprocess_mock:
+                private_file("SERIAL123","catalog-synthetic.json",stream,adb="adb")
+            subprocess_mock.assert_called_once()
+            args=subprocess_mock.call_args.args[0]
+            self.assertEqual(args,[
+                "adb","-s","SERIAL123","exec-out","content","read","--uri",
+                "content://com.neverklear.mobileforensics.usb/file/catalog-synthetic.json",
+            ])
+            self.assertNotIn("run-as",args)
+            self.assertEqual(subprocess_mock.call_args.kwargs["stdout"],stream)
+            self.assertEqual(fake.timeout,3600)
+
+    def test_provider_transfer_rejects_unsafe_file_names(self):
+        import tempfile
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            with self.assertRaisesRegex(ValueError,"Unsafe private"):
+                private_file("SERIAL123","../private.xml",stream,adb="adb")
+            with self.assertRaisesRegex(ValueError,"Invalid ADB serial"):
+                private_file("bad serial","catalog-123.json",stream,adb="adb")
+
+    def test_provider_transfer_failure_explains_sideload_requirements(self):
+        import tempfile
+        class Process:
+            returncode=1
+            def communicate(self,timeout):
+                return b"",b"Permission Denial"
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            with mock.patch("usb_bridge.subprocess.Popen",return_value=Process()):
+                with self.assertRaisesRegex(RuntimeError,"updated Neverklear sideload APK"):
+                    private_file("SERIAL123","contacts-abc123.json",stream,adb="adb")
+
     def test_real_catalog_usb_stream_uses_os_backed_handle(self):
         raw=json.dumps({"schema":"neverklear.usb_catalog.v1",
             "conversations":[{"thread_id":"42","participants":[],
