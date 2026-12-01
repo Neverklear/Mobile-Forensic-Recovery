@@ -75,11 +75,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Tkinter and PDF test renderer
-        run: sudo apt-get update && sudo apt-get install -y python3-tk python3-reportlab
+      - name: Install Tkinter, PDF tests and virtual display
+        run: sudo apt-get update && sudo apt-get install -y python3-tk python3-reportlab python3-pil xvfb xauth
       - name: Compile desktop Python sources
         run: /usr/bin/python3 -m compileall -q desktop
       - name: Synthetic archive tests
         run: /usr/bin/python3 -m unittest discover -s desktop -p 'test_*.py'
+      - name: Headless desktop tab and theme smoke test
+        run: |
+          xvfb-run -a env NEVERKLEAR_UI_SMOKE=1 /usr/bin/python3 desktop/quick_acquire.py | tee /tmp/neverklear-ui-smoke.log
+          grep -q "NEVERKLEAR_UI_THEME_SMOKE_OK" /tmp/neverklear-ui-smoke.log
       - name: Synthetic Google Messages web DOM tests
         run: node desktop/test_messages_web_extract.cjs
