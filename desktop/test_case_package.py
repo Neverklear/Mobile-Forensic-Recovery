@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from case_package import export_case_package
+from case_package import export_case_package, verify_case_package
 from adb_bridge import sha256_file
 
 
@@ -74,6 +74,23 @@ class CasePackageTests(unittest.TestCase):
             self.assertIn("  MMS_and_Pictures.html", sums)
             self.assertEqual(sha256_file(source), digest)
             self.assertTrue(stages)
+
+    def test_verify_package_detects_media_modification_or_unlisted_file(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)
+            source, _, _=self.fixture(root)
+            package=export_case_package(source,root)
+            result=verify_case_package(package)
+            self.assertGreaterEqual(result["files_verified"],7)
+            media=package/"Evidence"/"Media"/"MMS_0_Part_0.png"
+            media.write_bytes(b"tampered content")
+            with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
+                verify_case_package(package)
+            media.write_bytes(b"\\x89PNG\\r\\n\\x1a\\nfake-image-binary-data")
+            # A newly introduced file isn't in the trusted inventory.
+            (package/"extra.txt").write_text("unlisted",encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"Unexpected or missing"):
+                verify_case_package(package)
 
     def test_cannot_package_tampered_or_invent_new_source(self):
         with tempfile.TemporaryDirectory() as name:
