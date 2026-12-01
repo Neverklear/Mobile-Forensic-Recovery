@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.READ_CONTACTS"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
-    <application android:label="Neverklear Mobile Forensics" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme" android:supportsRtl="true">
+    <application android:icon="@drawable/neverklear_icon" android:roundIcon="@drawable/neverklear_icon" android:label="Neverklear Mobile Forensics" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme" android:supportsRtl="true">
         <provider android:name=".UsbControlProvider"
             android:authorities="com.neverklear.mobileforensics.usb"
             android:exported="true"
