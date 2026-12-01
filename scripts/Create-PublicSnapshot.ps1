@@ -12,8 +12,9 @@ try {
         throw "Working tree must be clean before public export."
     }
     $sourceBranch = (& $git branch --show-current).Trim()
-    if ($sourceBranch -notin @("main","development/logical-export")) {
-        throw "Use the verified main or development/logical-export branch."
+    $detachedCI = ($env:GITHUB_ACTIONS -eq "true" -and [string]::IsNullOrWhiteSpace($sourceBranch))
+    if ($sourceBranch -notin @("main","development/logical-export") -and -not $detachedCI) {
+        throw "Use main or development/logical-export (detached HEAD permitted only in CI)."
     }
     $where = [IO.Path]::GetFullPath($Destination)
     if ($where.StartsWith($root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
