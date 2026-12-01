@@ -41,3 +41,16 @@ backup-*.xml
 .env
 .env.*
 !.env.example
+
+# Local Windows EXE builds and ephemeral packaging environments
+/.venv-build/
+/venv/
+/.venv/
+/dist/
+/build/
+*.spec
+*.exe
+*.msi
+*.msix
+*.sha256
+*.sig
