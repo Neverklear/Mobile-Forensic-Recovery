@@ -83,10 +83,11 @@ class CasePackageTests(unittest.TestCase):
             result=verify_case_package(package)
             self.assertGreaterEqual(result["files_verified"],7)
             media=package/"Evidence"/"Media"/"MMS_0_Part_0.png"
+            original_media=media.read_bytes()
             media.write_bytes(b"tampered content")
             with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
                 verify_case_package(package)
-            media.write_bytes(b"\\x89PNG\\r\\n\\x1a\\nfake-image-binary-data")
+            media.write_bytes(original_media)
             # A newly introduced file isn't in the trusted inventory.
             (package/"extra.txt").write_text("unlisted",encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Unexpected or missing"):
