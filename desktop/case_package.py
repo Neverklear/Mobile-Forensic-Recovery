@@ -17,6 +17,7 @@ import uuid
 from zipfile import ZipFile
 
 from adb_bridge import sha256_file
+from export_permissions import create_export_staging_directory
 from conversation_ui import (
     addresses, labels_from_manifest, message_text, moment, outgoing,
     reference, sender, summarize_threads, utc, protocol,
@@ -273,7 +274,7 @@ def export_case_package(source_zip, case_folder, expected_sha256=None, progress=
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     final = root / ("Case_" + case + "_" + stamp + "_" + uuid.uuid4().hex[:8])
     staging = root / ("." + final.name + ".partial")
-    staging.mkdir(mode=0o700)
+    create_export_staging_directory(staging)
     try:
         evidence = staging / "Evidence"
         media_dir = evidence / "Media"
