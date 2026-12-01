@@ -352,24 +352,26 @@ def main():
     cancel_button.pack(side="right",padx=3)
     file_actions=ttk.Frame(acquisition)
     file_actions.pack(fill="x",pady=(6,1))
-    package_button=ttk.Button(file_actions,text="Create readable case package",
+    primary_actions=ttk.Frame(file_actions);primary_actions.pack(fill="x",pady=(0,3))
+    secondary_actions=ttk.Frame(file_actions);secondary_actions.pack(fill="x")
+    package_button=ttk.Button(primary_actions,text="Create readable case package",
                               command=lambda:create_package(),state="disabled")
     package_button.pack(side="left",padx=(0,5))
-    media_button=ttk.Button(file_actions,text="Save MMS pictures/videos…",
+    media_button=ttk.Button(primary_actions,text="Save MMS pictures/videos…",
                              command=lambda:choose_media_export(),state="disabled")
     media_button.pack(side="left",padx=5)
-    open_package_button=ttk.Button(file_actions,text="Open case package",
+    open_package_button=ttk.Button(primary_actions,text="Open case package",
                               command=lambda:open_package(),state="disabled")
     open_package_button.pack(side="left",padx=5)
-    pdf_button=ttk.Button(file_actions,text="Optional full PDF report",
+    pdf_button=ttk.Button(secondary_actions,text="Optional full PDF report",
                           command=lambda:save_pdf(),state="disabled")
     pdf_button.pack(side="left",padx=5)
-    ttk.Button(file_actions,text="Open prior verified ZIP",
-               command=lambda:open_prior()).pack(side="right",padx=5)
-    ttk.Button(file_actions,text="Import authorized RCS JSON",
-               command=lambda:open_rcs()).pack(side="right",padx=5)
-    ttk.Button(file_actions,text="Open case folder",
-               command=lambda:open_folder()).pack(side="right",padx=5)
+    ttk.Button(secondary_actions,text="Open prior verified ZIP",
+               command=lambda:open_prior()).pack(side="left",padx=5)
+    ttk.Button(secondary_actions,text="Import authorized RCS JSON",
+               command=lambda:open_rcs()).pack(side="left",padx=5)
+    ttk.Button(secondary_actions,text="Open case folder",
+               command=lambda:open_folder()).pack(side="left",padx=5)
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
