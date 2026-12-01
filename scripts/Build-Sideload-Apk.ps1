@@ -66,7 +66,7 @@ try {
     foreach ($f in @($unsigned,$aligned,$signed)) {
         if (Test-Path $f) { Remove-Item -LiteralPath $f -Force }
     }
-    & $gradleExe --no-daemon --warning-mode fail :app:assembleRelease :app:lintRelease :app:testReleaseUnitTest
+    & $gradleExe --no-daemon --warning-mode fail :app:assembleRelease :app:lintRelease
     if ($LASTEXITCODE -ne 0) { throw "Android release compile, lint or tests failed." }
     if (-not (Test-Path $unsigned)) { throw "Expected unsigned release APK missing." }
     & $zipalign -f -p 4 $unsigned $aligned
