@@ -1,4 +1,4 @@
-# Release gate — all Android runtime tests pending
+# Release gate — physical signed-APK verification remains pending
 
 | OS | API | Required result | Current status |
 |---|---:|---|---|
@@ -16,7 +16,7 @@ Test on physical Pixel, Samsung, Motorola, other OEMs and emulators where availa
 
 Record device model/build, install method, app commit, APK SHA-256, fixture counts and discrepancies, action sequence and result. A missing source or filtered item is never a pass for completeness. Android compatibility cannot be certified from compilation alone. Before case use: independent review, repeatability, validated reporting, signed release, documented custody procedure and case-specific counsel/examiner review. No real evidence on CI.
 
-Known constraints: no direct phone contact database acquisition (optional externally supplied contact annotations are available), deleted recovery, other messaging apps or separate RCS database acquisition; no atomic snapshot; no guaranteed cleanup after process death; no production key management; report viewer has bounded input size. Complete these or explicitly accept scope limits before release.
+Known constraints: a contacts-only directory and selected-contact USB catalog are implemented but require OEM permission/device validation; deleted recovery, other messaging apps and separate private RCS database acquisition are not implemented. There is no atomic snapshot, complete crash-safe cleanup, proven broad OEM compatibility or audited production key-management process. Report/viewer resource limits apply. Physical non-debuggable APK and protected ContentProvider file-transfer verification remain required. Complete these or explicitly accept scope limits before release.
 
 
 ## Verified build baseline
@@ -34,3 +34,21 @@ Run 46316284390 at 7b36437c670f9f5196d1ef4c41b12996c170583d: compilation/lint an
 ## Audit finding: emulator job failures
 
 Run 46316970527 failed at AVD creation in all nine matrix jobs, with a custom hardware profile prompt and an unknown AVD name. This is a broken test setup, not a confirmed Android runtime failure. We have added a selected hardware profile and AVD listing assertion, so failures should now surface within the AVD creation step. Actual tests still need to pass.
+
+
+## Current public-source merge gate
+
+The development branch supports a non-debuggable release-APK ContentProvider
+read-only stream guarded by Android DUMP, shell UID, READ_SMS and the in-app
+USB trust switch. This code passing compilation and unit tests is not equivalent
+to a verified physical sideload install or end-to-end message transfer.
+
+A Windows EXE must be built on Windows and smoke-tested after packaging. The
+corresponding Android signed APK needs a private release signing key, outside
+the source tree. If these checks have not been recorded for an actual phone,
+the release is source-ready only, not a generally distributable binary pair.
+
+Use docs/PUBLIC_RELEASE.md for the acceptance steps and official instructions
+to produce a separate clean-history public repository. The original private
+repository contains internal commit history and CI logs, which cannot be
+cleared by merely deleting files from current HEAD.
