@@ -41,7 +41,11 @@ import sys
 im = Image.open(sys.argv[1]).convert("RGBA")
 im.save(sys.argv[2], format="ICO", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
 '@
-        & $buildPython -c $makeIcon $source $generated
+        # Windows PowerShell 5.1 strips nested quotes passed through python -c;
+        # writing the helper to a temporary script preserves valid Python.
+        $makeIconScript = Join-Path $root "build\neverklear-make-icon.py"
+        [IO.File]::WriteAllText($makeIconScript,$makeIcon,[Text.Encoding]::UTF8)
+        & $buildPython $makeIconScript $source $generated
         if ($LASTEXITCODE -ne 0) { throw "ICO generation failed." }
         $selectedIcon = $generated
     }
