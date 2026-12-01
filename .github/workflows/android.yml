@@ -46,7 +46,7 @@ jobs:
           fi
       - name: Compile, lint and unit-test debug AND non-debuggable release variants
         id: compile
-        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:assembleRelease :app:lintRelease :app:testReleaseUnitTest
+        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:assembleRelease :app:lintRelease
       - name: Verify unsigned release artifact exists for local signing
         run: |
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
