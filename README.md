@@ -277,3 +277,53 @@ python -m unittest discover -s .\desktop -p "test_*.py"
 ```
 
 See `LOGS/BUILD LOGS/068-readable-dates-export-folder-and-mms-media.md`.
+
+
+## Branded Clean, Matrix and Cherry Blossom desktop / Android interface
+
+Windows desktop now opens to **Acquisition**, **Review & Export**, and
+**Guide** tabs, rather than one long scrolling form. Use the **File** menu
+for the verified ZIP, export folder, case package, pictures/videos, and Exit;
+use **View → Themes** to choose **Clean**, **Matrix**, or
+**Cherry Blossom**. The theme remains selected between launches in a
+standalone local UI preferences file; **no case or phone data are stored**.
+
+The top-right **Help** button, **Help → Neverklear website** menu action,
+and **F1** open <https://www.neverklear.tech>. The GUI uses the supplied
+Neverklear forensic icon and retained native Tk/ttk widgets for reliability.
+
+The Android companion now uses branded sections for case authorization,
+message scope, conversation controls, and the verified export. Tap
+**Appearance: ...** at the top to choose any of the same themes; the
+choice is stored separately from the trusted desktop permission and case
+data. The **Help & Support** button opens the same website using the
+Android browser. Theme changes are blocked during collection or scanning
+to avoid interrupting an active forensic process.
+
+### Desktop update
+
+```powershell
+git fetch origin
+git switch development/logical-export
+git pull --ff-only origin development/logical-export
+python -m pip install -r .\desktop\requirements.txt
+python -m unittest discover -s .\desktop -p "test_*.py"
+.\Launch-Neverklear.cmd
+```
+
+### Android rebuild (required for updated Android theme and icon)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Android.ps1
+$env:Path = "$env:LOCALAPPDATA\Android\Sdk\platform-tools;$env:Path"
+adb devices -l
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
+
+Do not install a stale APK if the Android build fails. Build/lint
+checks and the desktop's Xvfb GUI theme/tab smoke test run in GitHub
+Actions; a physical Android/Windows visual review remains necessary.
+No changes were made to the SMS/MMS/accessible RCS extraction algorithms,
+USB evidence format, SHA-256 validation, or storage permissions.
+Read `LOGS/BUILD LOGS/070-ux-research-and-three-themes.md` for the
+library comparison and validation checklist.
