@@ -1,5 +1,7 @@
 name: Android alpha build
 on:
+  push:
+    branches: [main, development/logical-export]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -42,9 +44,13 @@ jobs:
           if [ -f sdk-packages.txt ]; then
             grep -E 'platforms;android-37|build-tools;37' sdk-packages.txt || true
           fi
-      - name: Compile and lint
+      - name: Compile, lint and unit-test debug AND non-debuggable release variants
         id: compile
-        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+        run: gradle --no-daemon --warning-mode fail :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:assembleRelease :app:lintRelease :app:testReleaseUnitTest
+      - name: Verify unsigned release artifact exists for local signing
+        run: |
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Verify debug APK and record digest
         id: verify
         run: |
