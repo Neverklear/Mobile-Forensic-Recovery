@@ -25,8 +25,10 @@ try {
         throw "JDK 17 required. Configure JAVA_HOME or install Neverklear\Development\jdk-17."
     }
     $env:Path = (Join-Path $env:JAVA_HOME "bin") + ";" + $oldPath
-    $javaVersion = & (Join-Path $env:JAVA_HOME "bin\java.exe") -version 2>&1 | Out-String
-    if ($javaVersion -notmatch '(?:version|openjdk version) "17\.') {
+    # Java 17 --version writes to stdout; PowerShell 5 treats -version
+    # stderr as a terminating NativeCommandError under Stop preferences.
+    $javaVersion = & (Join-Path $env:JAVA_HOME "bin\java.exe") --version | Out-String
+    if ($javaVersion -notmatch '(?m)^(?:openjdk|java) 17\.') {
         throw "JDK 17 is required. Found: $javaVersion"
     }
     $preferredGradle = Join-Path $toolRoot "gradle-9.3.1\bin\gradle.bat"
