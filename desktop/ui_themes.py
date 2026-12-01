@@ -151,12 +151,14 @@ class ThemeController:
     def _native_widgets(self, parent, colors):
         for widget in (parent,) + tuple(parent.winfo_children()):
             if isinstance(widget, (tk.Text, tk.Listbox)):
-                widget.configure(bg=colors["panel"], fg=colors["fg"],
-                                 selectbackground=colors["select"],
-                                 selectforeground=colors["select_fg"],
-                                 highlightbackground=colors["border"],
-                                 insertbackground=colors["fg"],
-                                 relief="flat", borderwidth=1)
+                opts = dict(bg=colors["panel"], fg=colors["fg"],
+                            selectbackground=colors["select"],
+                            selectforeground=colors["select_fg"],
+                            highlightbackground=colors["border"],
+                            relief="flat", borderwidth=1)
+                if isinstance(widget, tk.Text):
+                    opts["insertbackground"] = colors["fg"]
+                widget.configure(**opts)
             elif isinstance(widget, tk.Menu):
                 widget.configure(background=colors["panel"], foreground=colors["fg"],
                                  activebackground=colors["select"],
