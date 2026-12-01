@@ -1134,7 +1134,22 @@ def main():
     theme_controller.apply(active_theme.get(),persist=False)
     window.after(130,poll)
     window.after(1000,update_elapsed)
-    window.after(250,detect)
+    if os.environ.get("NEVERKLEAR_UI_SMOKE") == "1":
+        # Headless visual startup regression: exercises all three palettes,
+        # tabs and Tk widgets, without touching ADB or any customer data.
+        def smoke_ui():
+            for theme in THEMES:
+                theme_controller.apply(theme,persist=False)
+                active_theme.set(theme)
+                navigation.select(acquire_tab)
+                navigation.select(review_tab)
+                navigation.select(guide_tab)
+            window.update_idletasks()
+            print("NEVERKLEAR_UI_THEME_SMOKE_OK",flush=True)
+            window.destroy()
+        window.after(250,smoke_ui)
+    else:
+        window.after(250,detect)
     window.mainloop()
 
 if __name__=="__main__":
