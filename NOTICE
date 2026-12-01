@@ -1,0 +1,16 @@
+Neverklear Technologies — Mobile Forensic Recovery
+
+Project source, name, logos and original artwork belong to their respective
+rights holders. No trademark licence is implied.
+
+This repository is intended for source visibility and research. Unless a
+separate licence is selected and published by the rights holder, public
+repository visibility alone does not grant general rights to reproduce,
+redistribute or commercially reuse the source, app or graphics.
+
+Third-party components (Android SDK, Gradle, Tk/Tcl, ReportLab, Pillow,
+PyInstaller, Python and their transitive dependencies) retain their own
+licences and notices. Check and preserve these when distributing software.
+
+This project is not an officially certified forensic acquisition suite and
+is not affiliated with Android/Google.
