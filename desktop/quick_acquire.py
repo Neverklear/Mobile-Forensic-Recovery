@@ -55,6 +55,9 @@ def main():
     acquired=[]
     current_job=None
     working=False
+    progress_active=False
+    progress_started_at=None
+    progress_totals={"sms":0,"mms":0}
     prompted_restricted_serials=set()
     restricted_probe_cache={}
     rcs_status=tk.StringVar(value="RCS provider access: not checked")
@@ -101,7 +104,19 @@ def main():
     browser=ttk.LabelFrame(window,text="3  ·  Choose acquisition scope",padding=8)
     browser.pack(fill="both",expand=True,padx=16,pady=5)
     source_label=tk.StringVar(value="Choose Load ALL or Load ONE contact above. No conversations loaded yet.")
-    ttk.Label(browser,textvariable=source_label).pack(anchor="w",pady=(0,8))
+    ttk.Label(browser,textvariable=source_label).pack(anchor="w",pady=(0,4))
+    activity=ttk.Frame(browser)
+    activity.pack(fill="x",pady=(0,6))
+    progress_phase=tk.StringVar(value="Ready — no acquisition running.")
+    progress_detail=tk.StringVar(value="Choose an acquisition scope, then click Acquire.")
+    elapsed_label=tk.StringVar(value="")
+    ttk.Label(activity,textvariable=progress_phase,
+              font=("TkDefaultFont",9,"bold")).pack(side="top",anchor="w")
+    progressbar=ttk.Progressbar(activity,mode="indeterminate",maximum=100)
+    progressbar.pack(fill="x",pady=3)
+    activity_detail=ttk.Frame(activity);activity_detail.pack(fill="x")
+    ttk.Label(activity_detail,textvariable=progress_detail).pack(side="left")
+    ttk.Label(activity_detail,textvariable=elapsed_label).pack(side="right")
     searchline=ttk.Frame(browser);searchline.pack(fill="x")
     ttk.Label(searchline,text="Search contacts, phone numbers or previews").pack(side="left")
     ttk.Entry(searchline,textvariable=search).pack(side="left",fill="x",expand=True,padx=8)
@@ -153,20 +168,52 @@ def main():
         else:
             count.set(f"{len(selected)} selected • {available} available")
     search.trace_add("write",display_rows)
-    def toggle(_=None):
-        if acquire_mode.get()!="manual":return
-        iid=table.focus()
-        if not iid:return
-        if iid in selected:selected.remove(iid)
-        elif len(selected)<50:selected.add(iid)
+    def toggle_thread(tid):
+        # The contact-only path may omit individual group or historical threads.
+        # Never allow selection outside its phone-scoped catalog.
+        if working or acquire_mode.get() not in ("manual","contact"):
+            return
+        known={row["thread_id"] for row in loaded_catalog.get("conversations",[])}
+        if tid not in known:return
+        if tid in selected:
+            selected.remove(tid)
+        elif len(selected)<50:
+            selected.add(tid)
         else:
-            messagebox.showerror("Selection limit","The alpha acquisition supports up to 50 conversations.")
+            messagebox.showerror("Selection limit",
+                                 "Select no more than 50 conversation threads.")
             return
         authorization.set(False)
-        table.set(iid,"check","☑" if iid in selected else "☐")
-        count.set(f"{len(selected)} selected • {len(loaded_catalog.get('conversations',[]))} available")
-    table.bind("<Double-1>",toggle)
+        if table.exists(tid):
+            table.set(tid,"check","☑" if tid in selected else "☐")
+        count.set(f"{len(selected)} selected • {len(known)} available")
+        progress_detail.set("Selection changed. Reconfirm acquisition authorization.")
+
+    def toggle(_=None):
+        tid=table.focus()
+        if tid:toggle_thread(tid)
+
+    def click_checkbox(event):
+        if table.identify_region(event.x,event.y)!="cell":
+            return
+        if table.identify_column(event.x)!="#1":
+            return
+        tid=table.identify_row(event.y)
+        if tid:
+            table.focus(tid)
+            toggle_thread(tid)
+
+    def double_click_row(event):
+        # A click on the Select column is already handled by click_checkbox.
+        if table.identify_region(event.x,event.y)=="cell" and (
+                table.identify_column(event.x)!="#1"):
+            tid=table.identify_row(event.y)
+            if tid:toggle_thread(tid)
+
+    table.bind("<ButtonRelease-1>",click_checkbox)
+    table.bind("<Double-1>",double_click_row)
     table.bind("<Return>",toggle)
+    table.bind("<space>",toggle)
     def show_phone_contacts(rows,source_serial):
         """Select a phone-book contact BEFORE querying any message catalog."""
         if source_serial!=serial.get():
@@ -225,12 +272,21 @@ def main():
     instruction=tk.StringVar(value="Load ALL to view everything, or ONE contact to load only matching threads.")
     ttk.Label(actions,textvariable=instruction).pack(side="left")
     def clear_selection():
+        if working or acquire_mode.get() not in ("manual","contact"):return
         selected.clear()
         authorization.set(False)
         display_rows()
     def select_visible():
+        if working:return
+        if acquire_mode.get()=="contact":
+            # Restore all of the phone-selected contact's matching threads,
+            # even if the search box currently hides some rows.
+            ids=[r["thread_id"] for r in loaded_catalog.get("conversations",[])]
+        elif acquire_mode.get()=="manual":
+            ids=list(table.get_children()[:50])
+        else:return
         selected.clear()
-        selected.update(table.get_children()[:50])
+        selected.update(ids[:50])
         authorization.set(False)
         display_rows()
     def switch_to_manual():
@@ -262,13 +318,16 @@ def main():
         visible_button.configure(state="disabled")
         manual_button.configure(state="normal" if mode=="all" else "disabled")
         if mode=="all":
+            visible_button.configure(text="Select first 50 visible")
             start_button.configure(text="Acquire ALL conversations")
             source_label.set("Loaded: ALL available conversations in the selected date range.")
             instruction.set("All accessible conversations in this date range will be acquired.")
         elif mode=="contact":
-            start_button.configure(text="Acquire ONLY selected contact")
+            start_button.configure(text="Acquire selected contact threads")
             source_label.set("Loaded only conversations for: "+str(contact_name))
-            instruction.set("Only the selected contact's matching conversations will be acquired.")
+            instruction.set("Click a checkbox to exclude a thread. Only checked threads will be acquired.")
+            clear_button.configure(state="normal")
+            visible_button.configure(state="normal",text="Select all contact threads")
         else:
             start_button.configure(text="Acquire selected")
         display_rows()
@@ -502,9 +561,9 @@ def main():
                     raise ValueError("Choose a phone contact first; no contact-specific conversation was loaded")
                 if loaded_catalog.get("contact_id")!=loaded_contact_id:
                     raise ValueError("Contact mismatch; reload from the phone")
-                expected={row["thread_id"] for row in loaded_catalog["conversations"]}
-                if selected!=expected:
-                    raise ValueError("Contact thread selection changed; reload that contact")
+                allowed={row["thread_id"] for row in loaded_catalog["conversations"]}
+                if not selected.issubset(allowed):
+                    raise ValueError("Selected thread is outside this contact; reload contact")
             config=usb_bridge.options(sms=sms.get(),mms=mms.get(),
                     media=media.get(),threads=plan["threads"],
                     all_threads=plan["all_threads"],case=case.get(),
