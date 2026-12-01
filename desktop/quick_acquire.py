@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog,messagebox,ttk
 import uuid
 from datetime import datetime,timezone,date,timedelta
@@ -21,6 +22,7 @@ from media_export import export_media_files
 from rcs_import import import_rcs
 import restricted_rcs
 from acquisition_modes import acquisition_plan
+from ui_themes import ThemeController, THEMES, preference_theme
 
 DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
       "Last 365 days":365,"All available dates":0}
@@ -28,8 +30,8 @@ DAYS={"Last 7 days":7,"Last 30 days":30,"Last 90 days":90,
 def main():
     window=tk.Tk()
     window.title("NEVERKLEAR | Mobile Forensic Recovery — USB acquisition")
-    window.geometry("1180x800")
-    window.minsize(950,660)
+    window.geometry("1300x860")
+    window.minsize(990,700)
     status=tk.StringVar(value="Connect an authorized Android phone. Initial SMS/Contacts permission and USB trust are approved once on the phone.")
     serial=tk.StringVar()
     case=tk.StringVar(value="LAB-USB")
@@ -65,12 +67,50 @@ def main():
     restricted_probe_cache={}
     rcs_status=tk.StringVar(value="RCS provider access: not checked")
     rowids={}
-    ttk.Label(window,text="NEVERKLEAR  /  MOBILE ACQUISITION",
-              font=("TkDefaultFont",17,"bold")).pack(anchor="w",padx=16,pady=(14,3))
-    ttk.Label(window,text="USB companion • Android Telephony SMS/MMS + accessible RCS-like records • Source coverage varies",
-              foreground="#555555").pack(anchor="w",padx=16,pady=(0,8))
-    connection=ttk.LabelFrame(window,text="1  ·  Connected phone and case",padding=8)
-    connection.pack(fill="x",padx=16,pady=4)
+    theme_controller=ThemeController(window)
+    active_theme=tk.StringVar(value=preference_theme())
+
+    # The icon and logo are optional so an unpacked checkout still boots.
+    logo=None
+    try:
+        from PIL import Image, ImageTk
+        icon_path=Path(__file__).resolve().parent/"assets"/"neverklear.png"
+        if icon_path.is_file():
+            icon_image=Image.open(icon_path).convert("RGBA")
+            window_icon=ImageTk.PhotoImage(icon_image.resize((64,64),Image.Resampling.LANCZOS))
+            window.iconphoto(True,window_icon)
+            logo=ImageTk.PhotoImage(icon_image.resize((57,57),Image.Resampling.LANCZOS))
+            window._neverklear_icons=(window_icon,logo)
+    except (OSError,ImportError,tk.TclError):
+        pass
+
+    header=ttk.Frame(window,style="Header.TFrame",padding=(20,12))
+    header.pack(fill="x")
+    if logo is not None:
+        ttk.Label(header,image=logo,style="Subtitle.TLabel").pack(side="left",padx=(0,13))
+    header_text=ttk.Frame(header,style="Header.TFrame")
+    header_text.pack(side="left",fill="x",expand=True)
+    ttk.Label(header_text,text="NEVERKLEAR  /  DIGITAL EVIDENCE LAB",
+              style="Brand.TLabel").pack(anchor="w")
+    ttk.Label(header_text,text="Mobile Forensic Recovery",
+              style="Title.TLabel").pack(anchor="w")
+    ttk.Label(header_text,text="Authorized USB collection · verified evidence · readable reports",
+              style="Subtitle.TLabel").pack(anchor="w")
+    ttk.Button(header,text="Help  ↗",style="Accent.TButton",
+               command=lambda:webbrowser.open("https://www.neverklear.tech")).pack(
+                   side="right",padx=(12,0))
+
+    navigation=ttk.Notebook(window)
+    navigation.pack(fill="both",expand=True,padx=14,pady=(10,4))
+    acquire_tab=ttk.Frame(navigation,padding=(8,7))
+    review_tab=ttk.Frame(navigation,padding=(8,7))
+    guide_tab=ttk.Frame(navigation,padding=(16,16))
+    navigation.add(acquire_tab,text="  01  Acquisition  ")
+    navigation.add(review_tab,text="  02  Review & Export  ")
+    navigation.add(guide_tab,text="  03  Guide  ")
+
+    connection=ttk.LabelFrame(acquire_tab,text="01  /  CONNECTED PHONE & CASE",padding=10)
+    connection.pack(fill="x",padx=6,pady=(3,8))
     upper=ttk.Frame(connection);upper.pack(fill="x")
     ttk.Label(upper,text="Phone").pack(side="left")
     device=ttk.Combobox(upper,textvariable=serial,state="readonly",width=28,values=[])
@@ -81,8 +121,8 @@ def main():
     ttk.Label(upper,textvariable=rcs_status).pack(side="left",padx=6)
     ttk.Label(upper,text="Case / ticket ID").pack(side="left",padx=(24,3))
     ttk.Entry(upper,textvariable=case,width=22).pack(side="left",padx=4)
-    scope=ttk.LabelFrame(window,text="2  ·  Date range and message types",padding=8)
-    scope.pack(fill="x",padx=16,pady=4)
+    scope=ttk.LabelFrame(acquire_tab,text="02  /  DATE RANGE & SOURCE TYPES",padding=10)
+    scope.pack(fill="x",padx=6,pady=(0,8))
     line=ttk.Frame(scope);line.pack(fill="x")
     ttk.Label(line,text="Read").pack(side="left")
     ttk.Combobox(line,textvariable=days,state="readonly",values=list(DAYS),width=23).pack(side="left",padx=7)
@@ -104,8 +144,8 @@ def main():
     ttk.Label(exact,text="Through (YYYY-MM-DD)").pack(side="left")
     ttk.Entry(exact,textvariable=through_date,width=13).pack(side="left",padx=6)
     ttk.Label(exact,text="Leave both blank to use the preset; inclusive dates use this PC's time zone.").pack(side="left",padx=12)
-    browser=ttk.LabelFrame(window,text="3  ·  Choose acquisition scope",padding=8)
-    browser.pack(fill="both",expand=True,padx=16,pady=5)
+    browser=ttk.LabelFrame(acquire_tab,text="03  /  CONVERSATIONS & LIVE PROGRESS",padding=10)
+    browser.pack(fill="both",expand=True,padx=6,pady=(0,7))
     source_label=tk.StringVar(value="Choose Load ALL or Load ONE contact above. No conversations loaded yet.")
     ttk.Label(browser,textvariable=source_label).pack(anchor="w",pady=(0,4))
     activity=ttk.Frame(browser)
@@ -334,15 +374,16 @@ def main():
         else:
             start_button.configure(text="Acquire selected")
         display_rows()
-    acquisition=ttk.LabelFrame(window,text="4  ·  Acquire, verify, and export",padding=8)
-    acquisition.pack(fill="both",expand=True,padx=16,pady=5)
-    destination_row=ttk.Frame(acquisition)
+    acquisition_controls=ttk.LabelFrame(
+        acquire_tab,text="04  /  VERIFIED ACQUISITION",padding=10)
+    acquisition_controls.pack(fill="x",padx=6,pady=(0,7))
+    destination_row=ttk.Frame(acquisition_controls)
     destination_row.pack(fill="x",pady=(0,5))
     ttk.Label(destination_row,text="Case export folder").pack(side="left")
     ttk.Entry(destination_row,textvariable=directory,state="readonly").pack(
         side="left",fill="x",expand=True,padx=8)
     ttk.Button(destination_row,text="Browse…",command=lambda:choose_case_folder()).pack(side="right")
-    buttons=ttk.Frame(acquisition);buttons.pack(fill="x")
+    buttons=ttk.Frame(acquisition_controls);buttons.pack(fill="x")
     ttk.Checkbutton(buttons,text="I confirm authorization for this acquisition scope",
                     variable=authorization).pack(side="left")
     start_button=ttk.Button(buttons,text="Acquire all conversations",command=lambda:acquire())
@@ -350,6 +391,12 @@ def main():
     cancel_button=ttk.Button(buttons,text="Cancel acquisition",
                              command=lambda:cancel(),state="disabled")
     cancel_button.pack(side="right",padx=3)
+    acquisition=ttk.LabelFrame(review_tab,text="VERIFIED EVIDENCE / REPORTS & MEDIA",
+                                padding=12)
+    acquisition.pack(fill="both",expand=True,padx=6,pady=5)
+    ttk.Label(acquisition,text="Open an existing evidence ZIP or acquire on the first tab. "
+              "Use separate actions for readable court reports and pictures/videos.",
+              style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     file_actions=ttk.Frame(acquisition)
     file_actions.pack(fill="x",pady=(6,1))
     primary_actions=ttk.Frame(file_actions);primary_actions.pack(fill="x",pady=(0,3))
@@ -396,7 +443,34 @@ def main():
             transcript.insert("end",f"\nPreview limited to 1,000 of {len(messages)} records. PDF includes all.\n")
         transcript.configure(state="disabled")
     conversations.bind("<<ListboxSelect>>",show_thread)
-    ttk.Label(window,textvariable=status,wraplength=1130).pack(anchor="w",padx=16,pady=8)
+    guide_title=ttk.Label(guide_tab,text="Operator guide",style="Title.TLabel")
+    guide_title.pack(anchor="w",pady=(5,14))
+    guide_help=tk.Text(guide_tab,wrap="word",height=15,relief="flat",
+                       font=("Segoe UI",11),padx=17,pady=16)
+    guide_help.pack(fill="both",expand=True)
+    guide_help.insert("1.0",
+        "01   CONNECT\nConnect an authorized Android phone, select it, "
+        "confirm the case/ticket reference, and enable the required phone permissions.\n\n"
+        "02   CHOOSE A SCOPE\nUse Load ALL conversations or Load ONE contact's "
+        "conversations. The one-contact path does not transfer a full message catalog. "
+        "Choose exact or preset dates and enable MMS media if pictures/videos are needed.\n\n"
+        "03   REVIEW & ACQUIRE\nReview selected threads, confirm authorization, "
+        "choose the case export folder, and start acquisition. Follow the phase and "
+        "progress display. Keep the device connected until evidence integrity is verified.\n\n"
+        "04   EXPORT & VERIFY\nThe Review & Export tab shows the verified conversations. "
+        "Create readable case reports or save individual MMS pictures/videos to a "
+        "chosen folder. Original source ZIPs and SHA-256 evidence are preserved.\n\n"
+        "EVIDENCE LIMITATIONS\nThis is a logical collection of accessible records, "
+        "not a complete device image. Contact names are not identity proof, and "
+        "integrity hashes alone do not establish admissibility. Record actual custody "
+        "and device-handling actions separately.\n\n"
+        "HELP\nVisit https://www.neverklear.tech for Neverklear support.")
+    guide_help.configure(state="disabled")
+    status_bar=ttk.Frame(window,style="Header.TFrame",padding=(18,9))
+    status_bar.pack(fill="x")
+    ttk.Label(status_bar,text="●",style="Brand.TLabel").pack(side="left",padx=(0,8))
+    ttk.Label(status_bar,textvariable=status,style="Status.TLabel",
+              wraplength=1100).pack(side="left",fill="x",expand=True)
 
     def serial_required():
         value=serial.get()
@@ -1016,6 +1090,48 @@ def main():
                 status.set("Operation failed: "+str(value))
                 messagebox.showerror("Mobile Forensics",str(value))
         window.after(130,poll)
+    def show_about():
+        messagebox.showinfo("About Neverklear Mobile Forensic Recovery",
+            "NEVERKLEAR TECHNOLOGIES\nMobile Forensic Recovery 0.1.0-alpha\n\n"
+            "Authorized Android logical acquisition with verified evidence, "
+            "separate readable reports, and protected original source records.\n\n"
+            "Theme selection affects display only.\n"
+            "Support: https://www.neverklear.tech",parent=window)
+
+    menubar=tk.Menu(window,tearoff=False)
+    file_menu=tk.Menu(menubar,tearoff=False)
+    file_menu.add_command(label="Open verified ZIP…      Ctrl+O",command=open_prior)
+    file_menu.add_command(label="Choose case export folder…",command=choose_case_folder)
+    file_menu.add_separator()
+    file_menu.add_command(label="Create case package",command=create_package)
+    file_menu.add_command(label="Save MMS pictures / videos…",command=choose_media_export)
+    file_menu.add_separator()
+    file_menu.add_command(label="Exit",command=window.destroy)
+    menubar.add_cascade(label="File",menu=file_menu)
+    view_menu=tk.Menu(menubar,tearoff=False)
+    themes_menu=tk.Menu(view_menu,tearoff=False)
+    for theme in THEMES:
+        themes_menu.add_radiobutton(label=theme,variable=active_theme,
+             value=theme,command=lambda name=theme:theme_controller.apply(name))
+    view_menu.add_cascade(label="Themes",menu=themes_menu)
+    view_menu.add_separator()
+    view_menu.add_command(label="Acquisition",command=lambda:navigation.select(acquire_tab))
+    view_menu.add_command(label="Review & Export",command=lambda:navigation.select(review_tab))
+    view_menu.add_command(label="Guide",command=lambda:navigation.select(guide_tab))
+    menubar.add_cascade(label="View",menu=view_menu)
+    help_menu=tk.Menu(menubar,tearoff=False)
+    help_menu.add_command(label="Help / Neverklear website      F1",
+             command=lambda:webbrowser.open("https://www.neverklear.tech"))
+    help_menu.add_command(label="Getting started",command=lambda:navigation.select(guide_tab))
+    help_menu.add_separator()
+    help_menu.add_command(label="About",command=show_about)
+    menubar.add_cascade(label="Help",menu=help_menu)
+    window.configure(menu=menubar)
+    for menu in (menubar,file_menu,view_menu,themes_menu,help_menu):
+        theme_controller.register_menu(menu)
+    window.bind_all("<Control-o>",lambda _:open_prior())
+    window.bind_all("<F1>",lambda _:webbrowser.open("https://www.neverklear.tech"))
+    theme_controller.apply(active_theme.get(),persist=False)
     window.after(130,poll)
     window.after(1000,update_elapsed)
     window.after(250,detect)
