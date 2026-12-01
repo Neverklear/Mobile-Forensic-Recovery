@@ -476,6 +476,19 @@ def main():
     # not competing with the four primary case-review actions.
     pdf_button=ttk.Button(file_actions,text="Full PDF report",
                           command=lambda:save_pdf(),state="disabled")
+    # Share phase/elapsed text across tabs; progress is visible wherever the
+    # operator navigates during a long acquisition or derived media export.
+    review_activity=ttk.Frame(acquisition)
+    ttk.Label(review_activity,textvariable=progress_phase,
+              style="Brand.TLabel").pack(anchor="w")
+    review_progressbar=ttk.Progressbar(review_activity,mode="indeterminate",maximum=100)
+    review_progressbar.pack(fill="x",pady=3)
+    review_progress_line=ttk.Frame(review_activity)
+    review_progress_line.pack(fill="x")
+    ttk.Label(review_progress_line,textvariable=progress_detail,
+              style="Muted.TLabel").pack(side="left")
+    ttk.Label(review_progress_line,textvariable=elapsed_label,
+              style="Muted.TLabel").pack(side="right")
     bottom=ttk.Panedwindow(acquisition,orient="horizontal")
     bottom.pack(fill="both",expand=True,pady=5)
     conversations=tk.Listbox(bottom,width=38,exportselection=False)
@@ -594,13 +607,17 @@ def main():
         nonlocal progress_active,progress_started_at
         if not activity.winfo_manager():
             activity.pack(fill="x",pady=(0,7),before=footer_heading)
+        if not review_activity.winfo_manager():
+            review_activity.pack(fill="x",pady=(0,7),before=bottom)
         progress_active=True
         progress_started_at=time.monotonic()
         progress_phase.set(phase)
         progress_detail.set("Waiting for the phone to respond; no completion estimate is available.")
         elapsed_label.set("Elapsed 00:00")
         progressbar.configure(mode="indeterminate",value=0)
+        review_progressbar.configure(mode="indeterminate",value=0)
         progressbar.start(65)
+        review_progressbar.start(65)
 
     def progress_stage(phase,detail=None):
         progress_phase.set(phase)
@@ -611,7 +628,9 @@ def main():
         nonlocal progress_active
         progress_active=False
         progressbar.stop()
+        review_progressbar.stop()
         activity.pack_forget()
+        review_activity.pack_forget()
         progress_phase.set(phase)
         cancel_button.configure(state="disabled")
         cancel_button.pack_forget()
@@ -1263,6 +1282,10 @@ def main():
                 assert start_button.winfo_ismapped(), "Acquire button hidden"
                 assert table.winfo_height()>130, "Conversation table squeezed"
                 assert not activity.winfo_ismapped(), "Idle progress wastes space"
+                navigation.select(review_tab)
+                window.update_idletasks()
+                assert not review_activity.winfo_ismapped(), "Idle export progress wastes space"
+                navigation.select(acquire_tab)
                 assert not exact.winfo_ismapped(), "Custom dates visible by default"
             print("NEVERKLEAR_UI_THEME_SMOKE_OK",flush=True)
             window.destroy()
